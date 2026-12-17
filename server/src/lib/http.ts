@@ -1,0 +1,89 @@
+import type { Context } from 'hono';
+import crypto from 'node:crypto';
+import { db } from '../db.js';
+
+export const MAX_IMAGE = 12 * 1024 * 1024;
+export const GUEST_ANALYZE_HOURLY = 5;
+export const GUEST_DAILY_ISSUES = 3;
+export const GUEST_RECHECK_HOURLY = 5;
+
+const TRUST_PROXY_HOPS = Math.max(1, Number(process.env.TRUST_PROXY_HOPS || 1) || 1);
+
+export const uid = () => crypto.randomBytes(9).toString('base64url');
+export const now = () => Date.now();
+
+function normalizeIp(raw?: string | null): string {
+  const s = String(raw || '').trim();
+  return s.startsWith('::ffff:') ? s.slice(7) : s;
+}
+
+function isTrustedProxyIp(ip: string): boolean {
+  return (
+    ip === '127.0.0.1' ||
+    ip === '::1' ||
+    ip.startsWith('10.') ||
+    ip.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(ip)
+  );
+}
+
+/** 仅当直连来源为本地/内网可信反代时，才读取反代追加在 X-Forwarded-For 右侧的真实客户端 IP */
+export function clientIp(c: Context): string {
+  const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming;
+  const peerIp = normalizeIp(incoming?.socket?.remoteAddress);
+  if (peerIp && !isTrustedProxyIp(peerIp)) return peerIp;
+  const xff = c.req.header('x-forwarded-for');
+  if (xff) {
+    const parts = xff
+      .split(',')
+      .map((p) => normalizeIp(p))
+      .filter(Boolean);
+    if (parts.length > 0) return parts[Math.max(0, parts.length - TRUST_PROXY_HOPS)];
+  }
+  const realIp = normalizeIp(c.req.header('x-real-ip'));
+  return realIp || peerIp || 'local';
+}
+
+const buckets = new Map<string, { n: number; reset: number }>();
+
+export function rateLimit(key: string, limit: number, windowMs: number): boolean {
+  const t = now();
+  const b = buckets.get(key);
+  if (!b || b.reset < t) {
+    buckets.set(key, { n: 1, reset: t + windowMs });
+    return true;
+  }
+  b.n++;
+  return b.n <= limit;
+}
+
+export function pruneRateLimitBuckets(t = now()): void {
+  for (const [k, b] of buckets.entries()) {
+    if (b.reset < t) buckets.delete(k);
+  }
+}
+
+export function validNickname(raw: unknown): { ok: true; value: string } | { ok: false; error: string } {
+  const name = String(raw || '').trim();
+  if (name.length < 2) return { ok: false, error: '昵称至少 2 个字' };
+  if (name.length > 16) return { ok: false, error: '昵称最多 16 个字' };
+  if (/[\r\n\t<>]/.test(name)) return { ok: false, error: '昵称不能包含特殊控制字符' };
+  return { ok: true, value: name };
+}
+
+export function createGuestNickname(): string {
+  const stmt = db.prepare('SELECT 1 FROM users WHERE LOWER(nickname) = LOWER(?)');
+  for (let i = 0; i < 12; i++) {
+    const code = String(crypto.randomInt(1000, 10000));
+    const candidate = `顺路访客_${code}`;
+    if (!stmt.get(candidate)) return candidate;
+  }
+  return `顺路访客_${crypto.randomBytes(3).toString('hex')}`;
+}
+
+export async function readImage(v: unknown): Promise<Buffer | null> {
+  if (!v || typeof v === 'string') return null;
+  const f = v as File;
+  if (f.size > MAX_IMAGE) throw new Error('图片过大（最大 12MB）');
+  return Buffer.from(await f.arrayBuffer());
+}

@@ -119,17 +119,31 @@ export async function readImageSize(buf: Buffer): Promise<{ width: number; heigh
   return { width: meta.width || 0, height: meta.height || 0 };
 }
 
-export function saveImage(buf: Buffer, sub = ''): string {
+export async function saveImage(buf: Buffer, sub = ''): Promise<string> {
   const name = `${sub ? sub + '/' : ''}${Date.now()}-${crypto.randomBytes(6).toString('hex')}.jpg`;
   const full = path.join(UPLOAD_DIR, name);
-  fs.mkdirSync(path.dirname(full), { recursive: true });
-  fs.writeFileSync(full, buf);
+  await fs.promises.mkdir(path.dirname(full), { recursive: true });
+  await fs.promises.writeFile(full, buf);
   return name.replace(/\\/g, '/');
 }
 
-export function moveImage(name: string, sub: string): string {
+export async function moveImage(name: string, sub: string): Promise<string> {
   const target = `${sub}/${path.basename(name)}`;
-  fs.mkdirSync(path.join(UPLOAD_DIR, sub), { recursive: true });
-  fs.renameSync(path.join(UPLOAD_DIR, name), path.join(UPLOAD_DIR, target));
+  await fs.promises.mkdir(path.join(UPLOAD_DIR, sub), { recursive: true });
+  await fs.promises.rename(path.join(UPLOAD_DIR, name), path.join(UPLOAD_DIR, target));
   return target;
+}
+
+/** 安全加载已有图片并转为 1000x1000 AI 画布（用于前后对比验真），文件缺失时返回 null */
+export async function loadImageAsAiCanvas(relPath: string): Promise<Buffer | null> {
+  try {
+    const full = path.join(UPLOAD_DIR, relPath);
+    const buf = await fs.promises.readFile(full);
+    const { width, height } = await readImageSize(buf);
+    if (!width || !height) return null;
+    const { canvas } = await toAiCanvas(buf, width, height);
+    return canvas;
+  } catch {
+    return null;
+  }
 }

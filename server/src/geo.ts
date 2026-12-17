@@ -1,4 +1,13 @@
 import crypto from 'node:crypto';
+import { TtlLruCache } from './lib/cache.js';
+import {
+  decodeTencentPolyline,
+  gcj02ToWgs84,
+  interpolateStraightRoute,
+  wgs84ToGcj02,
+  type LatLng,
+  type WalkingRoute,
+} from './lib/spatial.js';
 
 const TMAP_KEY = process.env.TMAP_KEY?.trim();
 const TMAP_SK = process.env.TMAP_SK?.trim();
@@ -6,60 +15,27 @@ const TMAP_SK = process.env.TMAP_SK?.trim();
 export type GeoInfo = { address: string; city: string; district: string };
 export type PlaceItem = { title: string; address: string; city: string; district: string; lat: number; lng: number };
 
-const cache = new Map<string, { v: GeoInfo; exp: number }>();
-const placeCache = new Map<string, { v: PlaceItem[]; exp: number }>();
+const geoCache = new TtlLruCache<string, GeoInfo>(500, 3600_000);
+const placeCache = new TtlLruCache<string, PlaceItem[]>(300, 600_000);
+const routeCache = new TtlLruCache<string, WalkingRoute>(200, 900_000);
 
-// GCJ-02 -> WGS84 粗略反算（用于 OSM Nominatim 兜底，误差 < 1 米）
-const PI = Math.PI;
-const A = 6378245.0;
-const EE = 0.00669342162296594323;
-function tLat(x: number, y: number) {
-  let r = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
-  r += ((20 * Math.sin(6 * x * PI) + 20 * Math.sin(2 * x * PI)) * 2) / 3;
-  r += ((20 * Math.sin(y * PI) + 40 * Math.sin((y / 3) * PI)) * 2) / 3;
-  r += ((160 * Math.sin((y / 12) * PI) + 320 * Math.sin((y * PI) / 30)) * 2) / 3;
-  return r;
-}
-function tLng(x: number, y: number) {
-  let r = 300 + x + 2 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
-  r += ((20 * Math.sin(6 * x * PI) + 20 * Math.sin(2 * x * PI)) * 2) / 3;
-  r += ((20 * Math.sin(x * PI) + 40 * Math.sin((x / 3) * PI)) * 2) / 3;
-  r += ((150 * Math.sin((x / 12) * PI) + 300 * Math.sin((x / 30) * PI)) * 2) / 3;
-  return r;
-}
-function gcj02ToWgs84(lat: number, lng: number) {
-  if (lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271) return { lat, lng };
-  let dLat = tLat(lng - 105, lat - 35);
-  let dLng = tLng(lng - 105, lat - 35);
-  const radLat = (lat / 180) * PI;
-  let magic = Math.sin(radLat);
-  magic = 1 - EE * magic * magic;
-  const sqrtMagic = Math.sqrt(magic);
-  dLat = (dLat * 180) / (((A * (1 - EE)) / (magic * sqrtMagic)) * PI);
-  dLng = (dLng * 180) / ((A / sqrtMagic) * Math.cos(radLat) * PI);
-  return { lat: lat - dLat, lng: lng - dLng };
-}
-
-function wgs84ToGcj02(lat: number, lng: number) {
-  if (lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271) return { lat, lng };
-  let dLat = tLat(lng - 105, lat - 35);
-  let dLng = tLng(lng - 105, lat - 35);
-  const radLat = (lat / 180) * PI;
-  let magic = Math.sin(radLat);
-  magic = 1 - EE * magic * magic;
-  const sqrtMagic = Math.sqrt(magic);
-  dLat = (dLat * 180) / (((A * (1 - EE)) / (magic * sqrtMagic)) * PI);
-  dLng = (dLng * 180) / ((A / sqrtMagic) * Math.cos(radLat) * PI);
-  return { lat: lat + dLat, lng: lng + dLng };
+function buildTencentSignedUrl(apiPath: string, params: [string, string][]): string {
+  const sorted = [...params].sort((a, b) => a[0].localeCompare(b[0]));
+  const rawQs = sorted.map(([k, v]) => `${k}=${v}`).join('&');
+  const encQs = sorted.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+  const sig = TMAP_SK ? `&sig=${crypto.createHash('md5').update(`${apiPath}?${rawQs}${TMAP_SK}`).digest('hex')}` : '';
+  return `https://apis.map.qq.com${apiPath}?${encQs}${sig}`;
 }
 
 async function tencentGeocode(lat: number, lng: number): Promise<GeoInfo | null> {
   if (!TMAP_KEY) return null;
   try {
-    const path = '/ws/geocoder/v1/';
-    const qs = `get_poi=0&key=${TMAP_KEY}&location=${lat},${lng}`;
-    const sig = TMAP_SK ? `&sig=${crypto.createHash('md5').update(`${path}?${qs}${TMAP_SK}`).digest('hex')}` : '';
-    const res = await fetch(`https://apis.map.qq.com${path}?${qs}${sig}`, { signal: AbortSignal.timeout(5000) });
+    const url = buildTencentSignedUrl('/ws/geocoder/v1/', [
+      ['get_poi', '0'],
+      ['key', TMAP_KEY],
+      ['location', `${lat},${lng}`],
+    ]);
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
     const json: any = await res.json();
     if (json.status !== 0) throw new Error(json.message);
     const r = json.result;
@@ -99,35 +75,28 @@ async function nominatimGeocode(lat: number, lng: number): Promise<GeoInfo | nul
   }
 }
 
-/** 逆地址解析：优先腾讯位置服务，配额受限时自动回退到 OpenStreetMap，并按位置缓存 1 小时 */
+/** 逆地址解析：优先腾讯位置服务，配额受限时自动回退到 OpenStreetMap，并按位置 LRU 缓存 1 小时 */
 export async function reverseGeocode(lat: number, lng: number): Promise<GeoInfo> {
   const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
-  const hit = cache.get(key);
-  if (hit && hit.exp > Date.now()) return hit.v;
+  const hit = geoCache.get(key);
+  if (hit) return hit;
 
   const info = (await tencentGeocode(lat, lng)) || (await nominatimGeocode(lat, lng)) || { address: '', city: '', district: '' };
-  if (info.city || info.address) {
-    if (cache.size > 500) cache.clear();
-    cache.set(key, { v: info, exp: Date.now() + 3600_000 });
-  }
+  if (info.city || info.address) geoCache.set(key, info);
   return info;
 }
 
 async function tencentPlaceSearch(keyword: string, region?: string): Promise<PlaceItem[] | null> {
   if (!TMAP_KEY) return null;
   try {
-    const path = '/ws/place/v1/suggestion';
     const params: [string, string][] = [
       ['key', TMAP_KEY],
       ['keyword', keyword],
       ['page_size', '6'],
     ];
     if (region) params.push(['region', region]);
-    params.sort((a, b) => a[0].localeCompare(b[0]));
-    const rawQs = params.map(([k, v]) => `${k}=${v}`).join('&');
-    const encQs = params.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
-    const sig = TMAP_SK ? `&sig=${crypto.createHash('md5').update(`${path}?${rawQs}${TMAP_SK}`).digest('hex')}` : '';
-    const res = await fetch(`https://apis.map.qq.com${path}?${encQs}${sig}`, { signal: AbortSignal.timeout(5000) });
+    const url = buildTencentSignedUrl('/ws/place/v1/suggestion', params);
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
     const json: any = await res.json();
     if (json.status !== 0) throw new Error(json.message);
     return (Array.isArray(json.data) ? json.data : [])
@@ -187,12 +156,89 @@ export async function searchPlaces(keyword: string, region?: string): Promise<Pl
   const reg = (region || '').trim().slice(0, 20);
   const key = `${reg}:${kw.toLowerCase()}`;
   const hit = placeCache.get(key);
-  if (hit && hit.exp > Date.now()) return hit.v;
+  if (hit) return hit;
 
   const list = (await tencentPlaceSearch(kw, reg || undefined)) ?? (await nominatimPlaceSearch(kw));
-  if (list.length > 0) {
-    if (placeCache.size > 300) placeCache.clear();
-    placeCache.set(key, { v: list, exp: Date.now() + 600_000 });
-  }
+  if (list.length > 0) placeCache.set(key, list);
   return list;
+}
+
+async function tencentWalkingRoute(from: LatLng, to: LatLng): Promise<WalkingRoute | null> {
+  if (!TMAP_KEY) return null;
+  try {
+    const url = buildTencentSignedUrl('/ws/direction/v1/walking/', [
+      ['from', `${from.lat.toFixed(6)},${from.lng.toFixed(6)}`],
+      ['key', TMAP_KEY],
+      ['to', `${to.lat.toFixed(6)},${to.lng.toFixed(6)}`],
+    ]);
+    const res = await fetch(url, { signal: AbortSignal.timeout(5500) });
+    const json: any = await res.json();
+    if (json.status !== 0) throw new Error(json.message || 'walking route error');
+    const route = json.result?.routes?.[0];
+    const polyline = decodeTencentPolyline(route?.polyline);
+    if (!route || polyline.length < 2) throw new Error('empty polyline');
+    return {
+      distanceMeters: Math.max(1, Number(route.distance) || 0),
+      durationMinutes: Math.max(1, Number(route.duration) || Math.round((Number(route.distance) || 75) / 75)),
+      polyline,
+      source: 'tencent',
+      estimated: false,
+    };
+  } catch (e) {
+    console.warn('[geo] tencent walking route failed, trying fallback:', (e as Error).message);
+    return null;
+  }
+}
+
+async function osrmWalkingRoute(from: LatLng, to: LatLng): Promise<WalkingRoute | null> {
+  try {
+    const wf = gcj02ToWgs84(from.lat, from.lng);
+    const wt = gcj02ToWgs84(to.lat, to.lng);
+    const url = `https://router.project-osrm.org/route/v1/foot/${wf.lng.toFixed(6)},${wf.lat.toFixed(6)};${wt.lng.toFixed(6)},${wt.lat.toFixed(6)}?overview=full&geometries=geojson`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'ShunluAccessibilityApp/1.0 (civic accessibility tool)' },
+      signal: AbortSignal.timeout(6000),
+    });
+    const json: any = await res.json();
+    const route = json?.routes?.[0];
+    const coords = route?.geometry?.coordinates;
+    if (!Array.isArray(coords) || coords.length < 2) return null;
+    const polyline = coords
+      .map((c: any) => (Array.isArray(c) && c.length >= 2 ? wgs84ToGcj02(Number(c[1]), Number(c[0])) : null))
+      .filter((p: LatLng | null): p is LatLng => !!p && Number.isFinite(p.lat) && Number.isFinite(p.lng));
+    if (polyline.length < 2) return null;
+    const distance = Math.max(1, Math.round(Number(route.distance) || 0));
+    const durationSec = Number(route.duration) || distance / 1.25;
+    return {
+      distanceMeters: distance,
+      durationMinutes: Math.max(1, Math.round(durationSec / 60)),
+      polyline,
+      source: 'osrm',
+      estimated: false,
+    };
+  } catch (e) {
+    console.warn('[geo] osrm walking route failed:', (e as Error).message);
+    return null;
+  }
+}
+
+/** 步行路线规划：优先腾讯步行导航，自动回退 OSRM 开源步行路网，极端断网时回退直线估算；LRU 缓存 15 分钟 */
+export async function planWalkingRoute(from: LatLng, to: LatLng): Promise<WalkingRoute> {
+  const key = `${from.lat.toFixed(4)},${from.lng.toFixed(4)}->${to.lat.toFixed(4)},${to.lng.toFixed(4)}`;
+  const hit = routeCache.get(key);
+  if (hit) return hit;
+
+  const route =
+    (await tencentWalkingRoute(from, to)) ||
+    (await osrmWalkingRoute(from, to)) ||
+    interpolateStraightRoute(from, to);
+
+  if (!route.estimated) routeCache.set(key, route);
+  return route;
+}
+
+export function pruneGeoCaches(now = Date.now()): void {
+  geoCache.prune(now);
+  placeCache.prune(now);
+  routeCache.prune(now);
 }

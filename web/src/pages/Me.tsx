@@ -1,9 +1,10 @@
 import { Award, Compass, Eye, Handshake, KeyRound, Lock, LogIn, LogOut, Megaphone, Pencil, RefreshCw, Search, Share2, ShieldAlert, Sparkles, Wrench } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import IssueCard from '../components/IssueCard';
-import Poster from '../components/Poster';
 import { api, type Issue } from '../lib/api';
 import { useApp } from '../lib/store';
+
+const Poster = lazy(() => import('../components/Poster'));
 
 type MeData = {
   id: string;
@@ -351,12 +352,18 @@ export default function Me() {
               <p className="rounded-2xl border border-slate-200/70 bg-white p-6 text-center text-[13px] text-slate-400">还没有标记，去随手拍下第一处吧</p>
             )}
             {me.issues.map((i) => (
-              <IssueCard key={i.id} issue={i} />
+              <div key={i.id} className="cv-issue-card">
+                <IssueCard issue={i} />
+              </div>
             ))}
           </div>
         </section>
       </div>
-      {poster && <Poster nickname={me.nickname} seq={me.seq} level={level.name} issues={stats.issues} confirmed={stats.confirmed} fixed={stats.fixed} onClose={() => setPoster(false)} />}
+      {poster && (
+        <Suspense fallback={null}>
+          <Poster nickname={me.nickname} seq={me.seq} level={level.name} issues={stats.issues} confirmed={stats.confirmed} fixed={stats.fixed} onClose={() => setPoster(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

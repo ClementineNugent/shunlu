@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
@@ -7,18 +7,24 @@ import Onboarding from './components/Onboarding';
 import Splash from './components/Splash';
 import UpdateBanner from './components/UpdateBanner';
 import { useApp } from './lib/store';
-import Home from './pages/Home';
-import Capture from './pages/Capture';
-import IssuePage from './pages/Issue';
-import Me from './pages/Me';
-import Rank from './pages/Rank';
-import Report from './pages/Report';
-import Admin from './pages/Admin';
-import Landing from './pages/Landing';
+
+// 路由级代码分割（bundle-dynamic-imports）：官网落地页、后台与次级功能按需加载，显著压低首屏包体积
+const Home = lazy(() => import('./pages/Home'));
+const Capture = lazy(() => import('./pages/Capture'));
+const IssuePage = lazy(() => import('./pages/Issue'));
+const Me = lazy(() => import('./pages/Me'));
+const Rank = lazy(() => import('./pages/Rank'));
+const Report = lazy(() => import('./pages/Report'));
+const Admin = lazy(() => import('./pages/Admin'));
+const Landing = lazy(() => import('./pages/Landing'));
 
 /** 在原生 APK 或 app.* 子域名下，根路径 / 直接进应用；主站（如 www.shunlu.cc.cd）下，/ 进入官网下载页 */
 export const isAppEntryHost = () => Capacitor.isNativePlatform() || window.location.hostname.startsWith('app.');
 export const appHomePath = () => (isAppEntryHost() ? '/' : '/app');
+
+const PageFallback = (
+  <div className="safe-top grid min-h-[50vh] place-items-center text-[14px] text-slate-400">加载中…</div>
+);
 
 export default function App() {
   const { toast } = useApp();
@@ -70,26 +76,32 @@ export default function App() {
   const isAppHome = loc.pathname === appHomePath();
 
   if (isSite) {
-    return <Landing />;
+    return (
+      <Suspense fallback={PageFallback}>
+        <Landing />
+      </Suspense>
+    );
   }
 
   return (
     <div className={isFullPage ? (isAdmin ? 'safe-top min-h-full bg-surface' : 'min-h-full bg-surface') : 'mx-auto flex h-full max-w-md flex-col bg-surface shadow-xl'}>
       <main key={loc.pathname} className={`${isFullPage ? '' : 'relative flex-1 overflow-y-auto'} ${isCapture ? 'capture-enter' : !isFullPage && !isAppHome ? 'page-enter' : ''}`}>
-        <Routes>
-          <Route path="/" element={appHost ? <Home /> : <Landing />} />
-          <Route path="/index.html" element={appHost ? <Home /> : <Landing />} />
-          <Route path="/app" element={<Home />} />
-          <Route path="/site" element={<Landing />} />
-          <Route path="/download" element={<Landing />} />
-          <Route path="/capture" element={<Capture />} />
-          <Route path="/issue/:id" element={<IssuePage />} />
-          <Route path="/me" element={<Me />} />
-          <Route path="/rank" element={<Rank />} />
-          <Route path="/report" element={<Report />} />
-          <Route path="/admin" element={<Admin />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        <Suspense fallback={PageFallback}>
+          <Routes>
+            <Route path="/" element={appHost ? <Home /> : <Landing />} />
+            <Route path="/index.html" element={appHost ? <Home /> : <Landing />} />
+            <Route path="/app" element={<Home />} />
+            <Route path="/site" element={<Landing />} />
+            <Route path="/download" element={<Landing />} />
+            <Route path="/capture" element={<Capture />} />
+            <Route path="/issue/:id" element={<IssuePage />} />
+            <Route path="/me" element={<Me />} />
+            <Route path="/rank" element={<Rank />} />
+            <Route path="/report" element={<Report />} />
+            <Route path="/admin" element={<Admin />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
       </main>
       {showNav && <BottomNav />}
       {!isFullPage && <UpdateBanner />}

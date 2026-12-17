@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, getToken, setToken, type Config } from './api';
 import { locate } from './geo';
 
@@ -38,13 +38,45 @@ const PROFILE_KEY = 'shunlu.profile';
 const GEO_KEY = 'shunlu.geo';
 const GUEST_KEY = 'shunlu.isGuest';
 
+// 独立 Toast 订阅器：弹出/隐藏轻提示不再触发整个 AppProvider 子树重渲染
+type ToastListener = (msg: string) => void;
+const toastListeners = new Set<ToastListener>();
+let toastTimer = 0;
+
+function emitToast(msg: string) {
+  for (const fn of toastListeners) fn(msg);
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    for (const fn of toastListeners) fn('');
+  }, 2800);
+}
+
+function ToastHost() {
+  const [msg, setMsg] = useState('');
+  useEffect(() => {
+    toastListeners.add(setMsg);
+    return () => {
+      toastListeners.delete(setMsg);
+    };
+  }, []);
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`pointer-events-none fixed left-1/2 top-12 z-[1100] -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-900/90 px-4 py-2 text-[14px] font-medium text-white shadow-lg backdrop-blur-md transition-opacity ${msg ? 'opacity-100' : 'opacity-0'}`}
+    >
+      {msg}
+    </div>
+  );
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const [config, setConfig] = useState<Config | null>(null);
-  const [nickname, setNickname] = useState(localStorage.getItem('shunlu.nickname') || '');
+  const [nickname, setNicknameState] = useState(() => localStorage.getItem('shunlu.nickname') || '');
   const [role, setRole] = useState<'user' | 'admin'>('user');
   const [hasPassword, setHasPassword] = useState(true);
   const [isGuest, setIsGuest] = useState(() => !!getToken() && localStorage.getItem(GUEST_KEY) === '1');
-  const [loggedIn, setLoggedIn] = useState(!!getToken());
+  const [loggedIn, setLoggedIn] = useState(() => !!getToken());
   const [authModal, setAuthModal] = useState<AuthModalMode>(null);
   const guestPromiseRef = useRef<Promise<boolean> | null>(null);
   const [profile, setProfile] = useState<Profile>(() => {
@@ -61,12 +93,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return null;
     }
   });
-  const [toastMsg, setToastMsg] = useState('');
 
   const toast = useCallback((msg: string) => {
-    setToastMsg(msg);
-    window.clearTimeout((toast as any)._t);
-    (toast as any)._t = window.setTimeout(() => setToastMsg(''), 2800);
+    emitToast(msg);
   }, []);
 
   const refreshGeo = useCallback(
@@ -93,10 +122,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     api<Config>('/api/config').then(setConfig).catch(() => setConfig({ tmapKey: '', aiMock: true, categories: [] }));
-    if (getToken())
+    if (getToken()) {
       api('/api/me')
         .then((me) => {
-          setNickname(me.nickname);
+          setNicknameState(me.nickname);
           setRole(me.role || 'user');
           setHasPassword(!!me.hasPassword);
           setIsGuest(!!me.isGuest);
@@ -112,6 +141,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             setLoggedIn(false);
           }
         });
+    }
     if (!sessionStorage.getItem(GEO_KEY)) refreshGeo(true);
   }, [refreshGeo]);
 
@@ -123,7 +153,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setToken(u.token);
     localStorage.setItem('shunlu.nickname', u.nickname);
     localStorage.setItem(GUEST_KEY, '0');
-    setNickname(u.nickname);
+    setNicknameState(u.nickname);
     setRole(u.role || 'user');
     setHasPassword(true);
     setIsGuest(false);
@@ -139,7 +169,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setToken(u.token);
     localStorage.setItem('shunlu.nickname', u.nickname);
     localStorage.setItem(GUEST_KEY, '0');
-    setNickname(u.nickname);
+    setNicknameState(u.nickname);
     setRole(u.role || 'user');
     setHasPassword(true);
     setIsGuest(false);
@@ -158,7 +188,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setToken(u.token);
         localStorage.setItem('shunlu.nickname', u.nickname);
         localStorage.setItem(GUEST_KEY, u.isGuest ? '1' : '0');
-        setNickname(u.nickname);
+        setNicknameState(u.nickname);
         setRole(u.role || 'user');
         setHasPassword(!u.isGuest);
         setIsGuest(!!u.isGuest);
@@ -190,7 +220,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
     localStorage.setItem('shunlu.nickname', u.nickname);
     localStorage.setItem(GUEST_KEY, '0');
-    setNickname(u.nickname);
+    setNicknameState(u.nickname);
     setRole(u.role || 'user');
     setHasPassword(true);
     setIsGuest(false);
@@ -202,55 +232,80 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setToken('');
     localStorage.removeItem('shunlu.nickname');
     localStorage.removeItem(GUEST_KEY);
-    setNickname('');
+    setNicknameState('');
     setRole('user');
     setIsGuest(false);
     setLoggedIn(false);
   }, []);
+
+  const openAuth = useCallback((m: Exclude<AuthModalMode, null> = 'login') => setAuthModal(m), []);
+  const closeAuth = useCallback(() => setAuthModal(null), []);
+  const setNickname = useCallback((n: string) => {
+    setNicknameState(n);
+    localStorage.setItem('shunlu.nickname', n);
+  }, []);
+  const markHasPassword = useCallback(() => setHasPassword(true), []);
 
   const saveProfile = useCallback((p: Profile) => {
     localStorage.setItem(PROFILE_KEY, JSON.stringify(p));
     setProfile(p);
   }, []);
 
+  const value = useMemo<AppState>(
+    () => ({
+      config,
+      nickname,
+      role,
+      hasPassword,
+      isGuest,
+      loggedIn,
+      authModal,
+      openAuth,
+      closeAuth,
+      register,
+      login,
+      enterAsGuest,
+      ensureSession,
+      upgradeGuest,
+      logout,
+      setNickname,
+      markHasPassword,
+      profile,
+      saveProfile,
+      userGeo,
+      refreshGeo,
+      toast,
+    }),
+    [
+      config,
+      nickname,
+      role,
+      hasPassword,
+      isGuest,
+      loggedIn,
+      authModal,
+      openAuth,
+      closeAuth,
+      register,
+      login,
+      enterAsGuest,
+      ensureSession,
+      upgradeGuest,
+      logout,
+      setNickname,
+      markHasPassword,
+      profile,
+      saveProfile,
+      userGeo,
+      refreshGeo,
+      toast,
+    ],
+  );
+
   return (
-    <Ctx.Provider
-      value={{
-        config,
-        nickname,
-        role,
-        hasPassword,
-        isGuest,
-        loggedIn,
-        authModal,
-        openAuth: (m = 'login') => setAuthModal(m),
-        closeAuth: () => setAuthModal(null),
-        register,
-        login,
-        enterAsGuest,
-        ensureSession,
-        upgradeGuest,
-        logout,
-        setNickname: (n) => {
-          setNickname(n);
-          localStorage.setItem('shunlu.nickname', n);
-        },
-        markHasPassword: () => setHasPassword(true),
-        profile,
-        saveProfile,
-        userGeo,
-        refreshGeo,
-        toast,
-      }}
-    >
+    <Ctx.Provider value={value}>
       {children}
-      <div
-        role="status"
-        aria-live="polite"
-        className={`pointer-events-none fixed left-1/2 top-12 z-[1100] -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-900/90 px-4 py-2 text-[14px] font-medium text-white shadow-lg backdrop-blur-md transition-opacity ${toastMsg ? 'opacity-100' : 'opacity-0'}`}
-      >
-        {toastMsg}
-      </div>
+      <ToastHost />
     </Ctx.Provider>
   );
 }

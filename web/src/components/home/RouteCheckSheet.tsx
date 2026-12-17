@@ -1,0 +1,183 @@
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Route, X } from 'lucide-react';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { assetUrl } from '../../lib/api';
+import {
+  formatMetersZh,
+  MOBILITY_PROFILES,
+  type MobilityProfile,
+  type RouteCheckResult,
+  type RouteObstacle,
+  type RoutePoint,
+} from '../../lib/route';
+import CategoryIcon from '../CategoryIcon';
+import { StatusBadge } from '../IssueCard';
+import SpeakButton from '../SpeakButton';
+
+type Props = {
+  origin: RoutePoint;
+  destination: RoutePoint;
+  report: RouteCheckResult;
+  profile: MobilityProfile;
+  onProfileChange: (p: MobilityProfile) => void;
+  onFocusObstacle?: (o: RouteObstacle) => void;
+  onEditRoute: () => void;
+  onClose: () => void;
+  inline?: boolean;
+};
+
+export default function RouteCheckSheet({
+  origin,
+  destination,
+  report,
+  profile,
+  onProfileChange,
+  onFocusObstacle,
+  onEditRoute,
+  onClose,
+  inline = false,
+}: Props) {
+  const [expanded, setExpanded] = useState(report.totalCount > 0 && report.totalCount <= 4);
+
+  const tone =
+    report.rating === 'smooth'
+      ? { box: 'bg-emerald-50/90 border-emerald-200/80 text-emerald-900', icon: CheckCircle2, iconCls: 'text-emerald-600' }
+      : report.rating === 'warning'
+        ? { box: 'bg-red-50/90 border-red-200/80 text-red-950', icon: AlertTriangle, iconCls: 'text-red-500' }
+        : { box: 'bg-amber-50/90 border-amber-200/80 text-amber-950', icon: AlertTriangle, iconCls: 'text-amber-600' };
+  const StatusIcon = tone.icon;
+
+  return (
+    <section
+      className={
+        inline
+          ? 'overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm'
+          : 'sheet-up absolute inset-x-3.5 bottom-4 z-20 overflow-hidden rounded-2xl bg-white shadow-[0_14px_36px_rgba(15,23,42,0.18)] ring-1 ring-slate-900/5'
+      }
+      aria-label="沿途无障碍路况总结"
+    >
+      {/* 顶栏：起终点 + 距离/时长 + 换路线/关闭 */}
+      <div className="flex items-center gap-2 border-b border-slate-100 px-3.5 py-2.5">
+        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand">
+          <Route className="h-4 w-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[13px] font-semibold text-slate-900">
+            {origin.label} → {destination.label}
+          </p>
+          <p className="text-[11px] text-slate-500">
+            步行约 {formatMetersZh(report.distanceMeters)} · 约 {report.durationMinutes} 分钟
+            {report.estimated ? '（直线估算）' : ''}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onEditRoute}
+          className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-[11.5px] font-medium text-slate-600 active:bg-slate-200"
+        >
+          换路线
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-500"
+          aria-label="退出路线排查"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* 出行需求切换（零延迟重算重点路障高亮与播报文案） */}
+      <div className="flex items-center gap-1.5 border-b border-slate-100 px-3.5 py-2" role="radiogroup" aria-label="按出行需求区分提醒">
+        {MOBILITY_PROFILES.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="radio"
+            aria-checked={profile === item.id}
+            onClick={() => onProfileChange(item.id)}
+            className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium transition ${
+              profile === item.id ? 'bg-brand text-white shadow-2xs' : 'bg-slate-100 text-slate-600 active:bg-slate-200'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+        <div className="ml-auto shrink-0">
+          <SpeakButton text={report.speechText} label="语音播报" className="!px-2.5 !py-1 !text-[11.5px]" />
+        </div>
+      </div>
+
+      {/* 一句话核心总结 */}
+      <div className="px-3.5 py-2.5">
+        <div className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-[13px] leading-relaxed ${tone.box}`}>
+          <StatusIcon className={`mt-0.5 h-4 w-4 shrink-0 ${tone.iconCls}`} />
+          <p className="font-medium">{report.summary}</p>
+        </div>
+
+        {/* 沿途路障明细开关与列表 */}
+        {report.obstacles.length > 0 && (
+          <div className="mt-2">
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              className="flex w-full items-center justify-between py-1 text-[12px] font-semibold text-slate-600"
+            >
+              <span>
+                沿途未整改路障清单（{report.totalCount} 处
+                {report.criticalCount > 0 ? `，${report.criticalCount} 处重点提醒` : ''}）
+              </span>
+              {expanded ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronUp className="h-4 w-4 text-slate-400" />}
+            </button>
+
+            {expanded && (
+              <ul className="mt-1 max-h-[28vh] divide-y divide-slate-100 overflow-y-auto pr-0.5">
+                {report.obstacles.map((obs, idx) => (
+                  <li key={obs.id} className="flex items-center gap-2.5 py-2">
+                    <button
+                      type="button"
+                      onClick={() => onFocusObstacle?.(obs)}
+                      className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold text-white ${
+                        obs.priority === 'critical' ? 'bg-red-600 ring-2 ring-red-200' : 'bg-amber-500 ring-2 ring-amber-100'
+                      }`}
+                      title="在地图上定位该路障"
+                    >
+                      {idx + 1}
+                    </button>
+                    <Link to={`/issue/${obs.id}`} className="flex min-w-0 flex-1 items-center gap-2.5 active:opacity-80">
+                      <img
+                        src={assetUrl(obs.photo)}
+                        alt={obs.title}
+                        width={44}
+                        height={44}
+                        className="h-11 w-11 shrink-0 rounded-lg bg-slate-100 object-cover"
+                        loading="lazy"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10.5px] font-semibold text-white">
+                            {formatMetersZh(obs.alongMeters)}处
+                          </span>
+                          {obs.priority === 'critical' && (
+                            <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-red-700">重点提醒</span>
+                          )}
+                          <StatusBadge status={obs.status} />
+                        </div>
+                        <p className="mt-0.5 truncate text-[13px] font-semibold text-slate-900">{obs.title}</p>
+                        <p className="flex items-center gap-1 truncate text-[11px] text-slate-500">
+                          <CategoryIcon category={obs.category} className="h-3 w-3 shrink-0 text-slate-400" />
+                          <span className="truncate">{obs.focusReason}</span>
+                        </p>
+                      </div>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

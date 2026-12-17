@@ -1,21 +1,16 @@
-import { Check, CheckCircle2, ChevronLeft, ChevronRight, MapPin, Pencil, RefreshCw, Share2, ThumbsUp, Trash2, X, XCircle } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Check, ChevronLeft, ChevronRight, MapPin, Pencil, Share2, ThumbsUp, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { appHomePath } from '../App';
 import CategoryIcon from '../components/CategoryIcon';
-import { StatusBadge } from '../components/IssueCard';
+import { AiVerifiedBadge, StatusBadge } from '../components/IssueCard';
+import IssueEditModal, { type EditFormState } from '../components/issue/IssueEditModal';
+import IssueTimeline from '../components/issue/IssueTimeline';
+import RecheckSection from '../components/issue/RecheckSection';
 import ReportTextCard from '../components/ReportTextCard';
 import SpeakButton from '../components/SpeakButton';
 import { api, assetUrl, SEVERITY_TEXT, STATUS_TEXT, timeAgo, type IssueDetail } from '../lib/api';
-import { compressImage } from '../lib/image';
 import { useApp } from '../lib/store';
-
-const UPDATE_TEXT: Record<IssueDetail['updates'][number]['type'], string> = {
-  reported: '已向有关部门反映',
-  fixed: '核实已整改完成',
-  fixed_claim: '提交了整改复查凭证（待二次确认）',
-  recheck: '复查：问题仍存在',
-};
 
 export default function IssuePage() {
   const { id } = useParams();
@@ -24,19 +19,20 @@ export default function IssuePage() {
   const [issue, setIssue] = useState<IssueDetail | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [verifyingFixed, setVerifyingFixed] = useState(false);
+  const [verifyError, setVerifyError] = useState('');
   const [editing, setEditing] = useState(false);
-  const [editForm, setEditForm] = useState({ title: '', description: '', category: '', severity: 2 });
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [recheckType, setRecheckType] = useState<'fixed' | 'recheck'>('fixed');
+  const [editForm, setEditForm] = useState<EditFormState>({ title: '', description: '', category: '', severity: 2 });
 
-  const load = () =>
+  const load = useCallback(() => {
     api<IssueDetail>(`/api/issues/${id}`)
       .then(setIssue)
       .catch((e) => setError(e.message));
+  }, [id]);
+
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, loggedIn, isGuest]);
+  }, [load, loggedIn, isGuest]);
 
   async function confirm() {
     if (!(await ensureSession())) return;
@@ -52,6 +48,10 @@ export default function IssuePage() {
   async function addUpdate(type: 'reported' | 'fixed' | 'recheck', photo?: Blob) {
     if (!(await ensureSession())) return;
     setBusy(true);
+    if (type === 'fixed') {
+      setVerifyingFixed(true);
+      setVerifyError('');
+    }
     try {
       const fd = new FormData();
       fd.append('type', type);
@@ -60,9 +60,12 @@ export default function IssuePage() {
       toast(r.message || (type === 'reported' ? '已记录，积分 +5' : '感谢复查，积分 +20'));
       load();
     } catch (e) {
-      toast((e as Error).message);
+      const msg = (e as Error).message;
+      if (type === 'fixed') setVerifyError(msg);
+      toast(msg);
     } finally {
       setBusy(false);
+      setVerifyingFixed(false);
     }
   }
 
@@ -114,7 +117,7 @@ export default function IssuePage() {
     }
   }
 
-  if (error)
+  if (error) {
     return (
       <div className="safe-top p-10 text-center text-slate-500">
         <p>{error}</p>
@@ -123,9 +126,9 @@ export default function IssuePage() {
         </button>
       </div>
     );
+  }
   if (!issue) return <div className="safe-top p-10 text-center text-slate-400">加载中…</div>;
 
-  const iReported = issue.reportedByMe;
   const navUrl = `https://apis.map.qq.com/uri/v1/marker?marker=coord:${issue.lat},${issue.lng};title:${encodeURIComponent(issue.title)};addr:${encodeURIComponent(issue.address)}&referer=shunlu`;
 
   return (
@@ -157,8 +160,9 @@ export default function IssuePage() {
 
       <div className="space-y-3.5 p-4">
         <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xs">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <StatusBadge status={issue.status} />
+            {issue.aiVerifiedFixed && <AiVerifiedBadge />}
             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">{SEVERITY_TEXT[issue.severity]}</span>
             <span className="ml-auto inline-flex items-center gap-1 text-[12px] text-slate-400">
               <span>{issue.nickname}</span>
@@ -175,7 +179,7 @@ export default function IssuePage() {
             </h2>
             <SpeakButton
               className="shrink-0"
-              text={`无障碍路障提示：${issue.title}。状态：${STATUS_TEXT[issue.status]}，程度：${SEVERITY_TEXT[issue.severity]}。位置在${issue.address || '当前点位'}。现场说明：${issue.description}`}
+              text={`无障碍路障提示：${issue.title}。状态：${issue.aiVerifiedFixed ? 'AI 核验已整改' : STATUS_TEXT[issue.status]}，程度：${SEVERITY_TEXT[issue.severity]}。位置在${issue.address || '当前点位'}。现场说明：${issue.description}`}
             />
           </div>
           <p className="mt-2 text-[14px] leading-relaxed text-slate-600">{issue.description}</p>
@@ -194,162 +198,32 @@ export default function IssuePage() {
           </button>
         </section>
 
-        <ReportTextCard text={issue.reportText} channel={issue.channel} reported={iReported} onReported={() => addUpdate('reported')} />
+        <ReportTextCard text={issue.reportText} channel={issue.channel} reported={issue.reportedByMe} onReported={() => addUpdate('reported')} />
 
-        <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xs">
-          <h2 className="flex items-center gap-1.5 text-[15px] font-semibold text-slate-900">
-            <RefreshCw className="h-4 w-4 text-brand" />
-            路过复查
-          </h2>
-          <p className="mt-1 text-[13px] text-slate-500">
-            再次路过时拍照或从相册上传现场照（同样自动审核并打码），满 2 位正式市民或原发布者确认后将正式标为「已整改」（积分 +20）
-          </p>
-          {isGuest && (
-            <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-amber-50 px-3 py-2 text-[12px] text-amber-800">
-              <span>访客可提交现场复查凭证，但不计入「2 人自动结案」权重。</span>
-              <button type="button" onClick={() => openAuth('upgrade')} className="shrink-0 font-semibold text-brand underline">
-                升级生效
-              </button>
-            </div>
-          )}
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            hidden
-            onChange={async (e) => {
-              const f = e.target.files?.[0];
-              e.target.value = '';
-              if (f) addUpdate(recheckType, await compressImage(f));
-            }}
-          />
-          <div className="mt-3 grid grid-cols-2 gap-2.5">
-            <button
-              disabled={busy || issue.status === 'fixed'}
-              onClick={async () => {
-                if (!(await ensureSession())) return;
-                setRecheckType('fixed');
-                fileRef.current?.click();
-              }}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 py-2.5 text-[14px] font-semibold text-white active:bg-emerald-600 disabled:opacity-50"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              已经修好了
-            </button>
-            <button
-              disabled={busy}
-              onClick={async () => {
-                if (!(await ensureSession())) return;
-                setRecheckType('recheck');
-                fileRef.current?.click();
-              }}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 py-2.5 text-[14px] font-medium text-slate-700 active:bg-slate-50"
-            >
-              <XCircle className="h-4 w-4 text-slate-400" />
-              还是老样子
-            </button>
-          </div>
-        </section>
+        <RecheckSection
+          issue={issue}
+          isGuest={isGuest}
+          busy={busy}
+          verifyingFixed={verifyingFixed}
+          verifyError={verifyError}
+          onClearVerifyError={() => setVerifyError('')}
+          onUpgrade={() => openAuth('upgrade')}
+          onEnsureSession={ensureSession}
+          onSubmitRecheck={(type, photo) => addUpdate(type, photo)}
+        />
 
-        <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xs">
-          <h2 className="mb-3.5 text-[15px] font-semibold text-slate-900">处理进展</h2>
-          <ol className="relative space-y-4 border-l-2 border-slate-200 pl-5">
-            <li>
-              <span className="absolute -left-[6px] mt-1.5 h-2.5 w-2.5 rounded-full bg-red-500 ring-4 ring-white" aria-hidden />
-              <p className="text-[14px] font-medium text-slate-800">{issue.nickname} 标记了这个问题</p>
-              <p className="text-[12px] text-slate-400">{new Date(issue.createdAt).toLocaleString('zh-CN')}</p>
-            </li>
-            {issue.updates.map((u) => (
-              <li key={u.id}>
-                <span
-                  className={`absolute -left-[6px] mt-1.5 h-2.5 w-2.5 rounded-full ring-4 ring-white ${
-                    u.type === 'fixed' ? 'bg-emerald-500' : u.type === 'reported' || u.type === 'fixed_claim' ? 'bg-amber-500' : 'bg-slate-400'
-                  }`}
-                  aria-hidden
-                />
-                <p className="text-[14px] font-medium text-slate-800">
-                  {u.nickname} {UPDATE_TEXT[u.type] || '更新了进展'}
-                </p>
-                {u.note && <p className="text-[13px] text-slate-600">{u.note}</p>}
-                {u.photo && <img src={assetUrl(u.photo)} alt="复查照片" className="mt-1.5 h-28 rounded-xl object-cover" loading="lazy" />}
-                <p className="text-[12px] text-slate-400">{new Date(u.createdAt).toLocaleString('zh-CN')}</p>
-              </li>
-            ))}
-          </ol>
-        </section>
+        <IssueTimeline issue={issue} />
       </div>
 
       {editing && (
-        <div className="fixed inset-0 z-[1000] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center" onClick={() => setEditing(false)}>
-          <form
-            onSubmit={saveEdit}
-            onClick={(e) => e.stopPropagation()}
-            className="sheet-up safe-bottom w-full max-w-md space-y-3.5 rounded-t-3xl bg-white px-5 pt-5 shadow-2xl [--sb-pad:1.5rem] sm:rounded-3xl"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-[17px] font-bold text-slate-900">编辑标记信息</h2>
-              <button type="button" onClick={() => setEditing(false)} className="grid h-8 w-8 place-items-center rounded-full bg-slate-100 text-slate-500" aria-label="关闭">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <label className="block">
-              <span className="text-[12px] font-medium text-slate-500">问题类型</span>
-              <select
-                value={editForm.category}
-                onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
-                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-[14px] text-slate-900 outline-none focus:border-brand focus:bg-white"
-              >
-                {(config?.categories || [issue.category]).map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div>
-              <span className="text-[12px] font-medium text-slate-500">影响程度</span>
-              <div className="mt-1 grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 p-1">
-                {[1, 2, 3].map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => setEditForm({ ...editForm, severity: s })}
-                    className={`rounded-lg py-2 text-[13px] font-medium transition ${
-                      editForm.severity === s ? 'bg-white text-brand shadow-xs' : 'text-slate-500'
-                    }`}
-                  >
-                    {SEVERITY_TEXT[s]}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <label className="block">
-              <span className="text-[12px] font-medium text-slate-500">标题</span>
-              <input
-                value={editForm.title}
-                maxLength={20}
-                onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
-                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-[14px] outline-none focus:border-brand focus:bg-white"
-              />
-            </label>
-            <label className="block">
-              <span className="text-[12px] font-medium text-slate-500">现场说明</span>
-              <textarea
-                value={editForm.description}
-                rows={3}
-                maxLength={200}
-                onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
-                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-[14px] outline-none focus:border-brand focus:bg-white"
-              />
-            </label>
-            <button
-              disabled={busy}
-              className="w-full rounded-xl bg-brand py-3 text-[15px] font-semibold text-white shadow-sm shadow-brand/25 disabled:opacity-60"
-            >
-              {busy ? '保存中…' : '保存修改并同步更新反映文本'}
-            </button>
-          </form>
-        </div>
+        <IssueEditModal
+          form={editForm}
+          categories={config?.categories || [issue.category]}
+          busy={busy}
+          onChange={setEditForm}
+          onSubmit={saveEdit}
+          onClose={() => setEditing(false)}
+        />
       )}
     </div>
   );

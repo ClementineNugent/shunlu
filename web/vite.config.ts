@@ -6,6 +6,18 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
     assetsInlineLimit: 8192,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/, priority: 20 },
+            { name: 'vendor-icons', test: /node_modules[\\/]lucide-react[\\/]/, priority: 15 },
+            { name: 'vendor-capacitor', test: /node_modules[\\/]@capacitor[\\/]/, priority: 12 },
+            { name: 'vendor-qrcode', test: /node_modules[\\/]qrcode[\\/]/, priority: 10 },
+          ],
+        },
+      },
+    },
   },
   server: {
     port: 5173,

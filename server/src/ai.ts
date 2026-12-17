@@ -1,5 +1,7 @@
 import OpenAI from 'openai';
+import sharp from 'sharp';
 import type { PrivacyBox } from './image.js';
+import type { AiCompareResult, AiVerdict } from './lib/recheck.js';
 
 export const CATEGORIES = [
   '盲道被占用',
@@ -148,6 +150,130 @@ export async function moderateRecheckImage(aiCanvasJpeg: Buffer): Promise<{ acce
   } catch (e) {
     console.warn('[ai] recheck moderation failed, allowing fallback:', (e as Error).message);
     return { accept: true, reason: '', privacy_boxes: [] };
+  }
+}
+
+function parsePrivacyBoxes(raw: unknown): PrivacyBox[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((b: any) => Array.isArray(b?.bbox) && b.bbox.length === 4)
+    .map((b: any) => ({ type: b.type === 'plate' ? 'plate' : 'face', bbox: b.bbox.map(Number) as [number, number, number, number] }));
+}
+
+async function meanRgbDiff(a: Buffer, b: Buffer): Promise<number> {
+  const [ra, rb] = await Promise.all([
+    sharp(a).resize(32, 32, { fit: 'fill' }).removeAlpha().raw().toBuffer(),
+    sharp(b).resize(32, 32, { fit: 'fill' }).removeAlpha().raw().toBuffer(),
+  ]);
+  const len = Math.min(ra.length, rb.length);
+  if (len === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < len; i++) sum += Math.abs(ra[i] - rb[i]);
+  return sum / len;
+}
+
+/**
+ * AI 前后对比验真：将「原问题照」和「复查新照」同时送入视觉大模型对比，
+ * 判断是否同一处现场、障碍是否已真正清理/修复，同时检测复查照中的人脸与车牌隐私框。
+ */
+export async function compareBeforeAfterImage(
+  originalCanvasJpeg: Buffer | null,
+  recheckCanvasJpeg: Buffer,
+  issueCtx: { category: string; title: string; description: string },
+): Promise<AiCompareResult> {
+  if (!client) {
+    if (originalCanvasJpeg) {
+      const diff = await meanRgbDiff(originalCanvasJpeg, recheckCanvasJpeg).catch(() => 0);
+      if (diff < 6) {
+        return {
+          accept: true,
+          reason: '',
+          sameScene: true,
+          verdict: 'uncertain',
+          confidence: 55,
+          summary: '【模拟模式】复查照与原图画面高度相似，AI 建议由另一位市民二次复核',
+          privacyBoxes: [],
+        };
+      }
+    }
+    return {
+      accept: true,
+      reason: '',
+      sameScene: true,
+      verdict: 'fixed',
+      confidence: 92,
+      summary: '【模拟模式】前后照片对比显示原障碍已清理，无障碍通道恢复畅通',
+      privacyBoxes: [],
+    };
+  }
+
+  if (!originalCanvasJpeg) {
+    const mod = await moderateRecheckImage(recheckCanvasJpeg);
+    return {
+      accept: mod.accept,
+      reason: mod.reason,
+      sameScene: true,
+      verdict: 'uncertain',
+      confidence: 0,
+      summary: '原图暂不可用，已转为人工二次复核',
+      privacyBoxes: mod.privacy_boxes,
+    };
+  }
+
+  try {
+    const res = await client.chat.completions.create(
+      {
+        model: VL_MODEL,
+        temperature: 0.1,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${originalCanvasJpeg.toString('base64')}` } },
+              { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${recheckCanvasJpeg.toString('base64')}` } },
+              {
+                type: 'text',
+                text: `你是“顺路”无障碍整改 AI 核验员。图1是此前拍摄的无障碍路障原图（类型：${issueCtx.category}；标题：${issueCtx.title}；描述：${issueCtx.description}），图2是市民刚拍的“已整改复查照”。请对比图1和图2，严格只输出 JSON：
+{
+  "accept": 布尔值（图2是否为真实道路/建筑/设施现场照；自拍、截图、广告、纯文字或不当内容为 false）,
+  "reason": "accept 为 false 时的友好拒收提示，否则为空字符串",
+  "same_scene": 布尔值（图2与图1是否像是同一路段/同一设施周边；明显无关场景如室内桌子/天空/网图为 false）,
+  "verdict": "fixed"（原障碍已明显清理或设施已修复） | "not_fixed"（障碍仍在或问题明显未修好） | "uncertain"（光线过暗、角度偏差太大或无法判断）,
+  "confidence": 0 到 100 的整数置信度,
+  "summary": "不超过 48 字的客观前后对比结论，说明原障碍是否已清理",
+  "privacy_boxes": [{"type":"face"|"plate","bbox":[x1,y1,x2,y2]}]
+}
+注意：privacy_boxes 仅标注图2（复查照）中可辨认的人脸和机动车车牌，bbox 基于 1000x1000 画面。`,
+              },
+            ],
+          },
+        ],
+      },
+      { timeout: 38_000 },
+    );
+    const raw = extractJson(res.choices[0]?.message?.content || '');
+    const verdict: AiVerdict = raw?.verdict === 'fixed' || raw?.verdict === 'not_fixed' ? raw.verdict : 'uncertain';
+    const conf = Math.max(0, Math.min(100, Math.round(Number(raw?.confidence) || 0)));
+    return {
+      accept: raw?.accept !== false,
+      reason: String(raw?.reason || '请上传真实的现场环境照片'),
+      sameScene: raw?.same_scene !== false,
+      verdict,
+      confidence: conf,
+      summary: String(raw?.summary || '').slice(0, 80),
+      privacyBoxes: parsePrivacyBoxes(raw?.privacy_boxes),
+    };
+  } catch (e) {
+    console.warn('[ai] before/after comparison failed, falling back to uncertain:', (e as Error).message);
+    return {
+      accept: true,
+      reason: '',
+      sameScene: true,
+      verdict: 'uncertain',
+      confidence: 0,
+      summary: 'AI 前后对比服务暂时繁忙，已转为人工二次复核',
+      privacyBoxes: [],
+    };
   }
 }
 

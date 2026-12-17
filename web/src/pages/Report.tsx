@@ -1,54 +1,26 @@
 import { Capacitor } from '@capacitor/core';
-import { BarChart3, Camera, ChevronDown, ChevronRight, Copy, FileText, Globe, ImageDown, Lightbulb, LocateFixed, MapPin, Printer, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { BarChart3, Camera, ChevronDown, ChevronRight, Copy, FileText, Globe, ImageDown, Lightbulb, MapPin, Printer } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import CategoryIcon from '../components/CategoryIcon';
 import { StatusBadge } from '../components/IssueCard';
-import ReportPoster from '../components/ReportPoster';
+import CityPickerModal from '../components/report/CityPickerModal';
+import HealthCard, { calcHealth, parseSummary, ratePercent, type ReportTotals } from '../components/report/HealthCard';
 import SpeakButton from '../components/SpeakButton';
 import { api, assetUrl, type Issue } from '../lib/api';
 import { useApp } from '../lib/store';
 
+const ReportPoster = lazy(() => import('../components/ReportPoster'));
+
 type ReportData = {
   scope: string;
-  total: { n: number; fixed: number; reported: number; severe: number; users: number };
+  total: ReportTotals;
   byCategory: { category: string; n: number }[];
   byDistrict: { district: string; n: number; fixed: number }[];
   top: Issue[];
   summary: string;
   generatedAt: number;
 };
-
-const HOT_CITIES = ['北京市', '上海市', '广州市', '深圳市', '杭州市', '成都市', '武汉市', '南京市', '西安市', '重庆市', '长春市', '沈阳市'];
-
-function calcHealth(t: ReportData['total']) {
-  const n = Math.max(1, t.n);
-  const fixed = t.fixed || 0;
-  const reported = t.reported || 0;
-  const severe = t.severe || 0;
-  const raw = 68 + Math.round((fixed / n) * 28) + Math.round((reported / n) * 8) - Math.round((severe / n) * 22);
-  const score = Math.max(45, Math.min(98, raw));
-  if (score >= 85) return { score, grade: 'A 优良', color: '#10b981', pill: 'bg-emerald-50 text-emerald-700' };
-  if (score >= 72) return { score, grade: 'B+ 良好', color: '#1677ff', pill: 'bg-brand-soft text-brand' };
-  if (score >= 60) return { score, grade: 'B 待提升', color: '#f59e0b', pill: 'bg-amber-50 text-amber-700' };
-  return { score, grade: 'C 需关注', color: '#ef4444', pill: 'bg-red-50 text-red-600' };
-}
-
-function parseSummary(text: string) {
-  const lines = text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const overviewParts: string[] = [];
-  const suggestions: string[] = [];
-  for (const line of lines) {
-    const m = line.match(/^[1-9][.、)\s]+(.+)$/);
-    if (m) suggestions.push(m[1].trim());
-    else if (suggestions.length > 0) suggestions[suggestions.length - 1] += line;
-    else overviewParts.push(line);
-  }
-  return { overview: overviewParts.join(' '), suggestions };
-}
 
 export default function Report() {
   const { userGeo, refreshGeo, toast } = useApp();
@@ -64,7 +36,6 @@ export default function Report() {
   const [dataCities, setDataCities] = useState<{ city: string; issues: number }[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [posterOpen, setPosterOpen] = useState(false);
-  const [query, setQuery] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -74,18 +45,16 @@ export default function Report() {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    const ctrl = new AbortController();
     setData(null);
     setError('');
     const q = new URLSearchParams();
     if (activeCity) q.set('city', activeCity);
     if (district) q.set('district', district);
-    api<ReportData>(`/api/report?${q}`)
-      .then((d) => !cancelled && setData(d))
-      .catch((e) => !cancelled && setError(e.message));
-    return () => {
-      cancelled = true;
-    };
+    api<ReportData>(`/api/report?${q}`, { signal: ctrl.signal })
+      .then(setData)
+      .catch((e) => !ctrl.signal.aborted && setError(e.message));
+    return () => ctrl.abort();
   }, [activeCity, district]);
 
   useEffect(() => {
@@ -100,30 +69,14 @@ export default function Report() {
 
   function selectCity(nextCity: string) {
     setPickerOpen(false);
-    setQuery('');
     if (!nextCity) setParams({ scope: 'all' });
     else setParams({ city: nextCity });
   }
 
-  const candidateCities = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const c of dataCities) map.set(c.city, c.issues);
-    for (const c of HOT_CITIES) if (!map.has(c)) map.set(c, 0);
-    if (userGeo?.city && !map.has(userGeo.city)) map.set(userGeo.city, 0);
-    const list = Array.from(map.entries()).map(([city, issues]) => ({ city, issues }));
-    const kw = query.trim();
-    if (!kw) return list;
-    return list.filter((c) => c.city.includes(kw));
-  }, [dataCities, userGeo?.city, query]);
-
   const max = Math.max(1, ...(data?.byCategory.map((c) => c.n) || [1]));
-  const rate = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
   const health = data && data.total.n > 0 ? calcHealth(data.total) : null;
   const parsed = useMemo(() => (data?.summary ? parseSummary(data.summary) : { overview: '', suggestions: [] }), [data?.summary]);
   const titleText = `${activeCity ? `${activeCity}${district}` : '全国'}无障碍体检报告`;
-
-  const pendingCount = data ? Math.max(0, data.total.n - (data.total.reported || 0) - (data.total.fixed || 0)) : 0;
-  const isSmallSample = !!data && data.total.n > 0 && data.total.n < 10;
 
   async function copyReportLink() {
     const url = location.href;
@@ -172,13 +125,11 @@ export default function Report() {
         )}
       </header>
 
-      {/* 顶部横幅 */}
       <div className="bg-gradient-to-br from-brand to-brand-dark px-5 pb-14 pt-6 text-white">
         <p className="text-[12px] font-medium text-white/75">无障碍环境城市体检</p>
         <h1 className="mt-1 text-[23px] font-bold tracking-tight">{titleText}</h1>
         <p className="mt-1 text-[12px] text-white/70">更新于 {data ? new Date(data.generatedAt).toLocaleString('zh-CN') : '…'}</p>
 
-        {/* 区县快捷切换 */}
         {activeCity && data && data.byDistrict.length > 0 && (
           <div className="no-print no-scrollbar mt-4 flex gap-1.5 overflow-x-auto pb-0.5">
             <button
@@ -230,58 +181,8 @@ export default function Report() {
 
       {data && data.total.n > 0 && health && (
         <div className="-mt-9 space-y-3.5 px-4">
-          {/* 城市无障碍健康度环形评分卡 */}
-          <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-sm">
-            <div className="flex items-center gap-4">
-              <HealthRing score={health.score} color={health.color} />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[15px] font-bold text-slate-900">无障碍健康度</span>
-                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${health.pill}`}>{health.grade}</span>
-                  {isSmallSample && (
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">局部参考</span>
-                  )}
-                </div>
-                <p className="mt-0.5 text-[11px] text-slate-400">
-                  {isSmallSample
-                    ? `当前样本较少（${data.total.n} 处），仅反映已记录点位情况`
-                    : '综合整改率、反映进展与安全隐患占比评估'}
-                </p>
-                <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-                  <MiniStat n={data.total.n} label="已记录" />
-                  <MiniStat n={`${rate(data.total.fixed || 0, data.total.n)}%`} label="整改率" good />
-                  <MiniStat n={data.total.severe || 0} label="高危隐患" danger />
-                </div>
-              </div>
-            </div>
+          <HealthCard total={data.total} />
 
-            {/* 状态分布比例条 */}
-            <div className="mt-4 border-t border-slate-100 pt-3">
-              <div className="flex h-2 overflow-hidden rounded-full bg-slate-100">
-                {pendingCount > 0 && <div className="bg-red-400 transition-all" style={{ width: `${(pendingCount / data.total.n) * 100}%` }} />}
-                {(data.total.reported || 0) > 0 && (
-                  <div className="bg-amber-400 transition-all" style={{ width: `${((data.total.reported || 0) / data.total.n) * 100}%` }} />
-                )}
-                {(data.total.fixed || 0) > 0 && (
-                  <div className="bg-emerald-500 transition-all" style={{ width: `${((data.total.fixed || 0) / data.total.n) * 100}%` }} />
-                )}
-              </div>
-              <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
-                <span className="inline-flex items-center gap-1">
-                  <i className="h-2 w-2 rounded-full bg-red-400" /> 待反映 {pendingCount}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <i className="h-2 w-2 rounded-full bg-amber-400" /> 已反映 {data.total.reported || 0}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <i className="h-2 w-2 rounded-full bg-emerald-500" /> 已整改 {data.total.fixed || 0}
-                </span>
-                <span className="text-slate-400">{data.total.users} 人参与</span>
-              </div>
-            </div>
-          </section>
-
-          {/* 现状摘要 */}
           <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xs">
             <div className="mb-2 flex items-center justify-between gap-2">
               <h2 className="flex items-center gap-1.5 text-[15px] font-semibold text-slate-900">
@@ -296,7 +197,6 @@ export default function Report() {
             <p className="rounded-xl bg-brand-soft/65 p-3.5 text-[14px] leading-relaxed text-slate-700">{parsed.overview || data.summary}</p>
           </section>
 
-          {/* 结构化可落地建议卡片 */}
           {parsed.suggestions.length > 0 && (
             <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xs">
               <h2 className="mb-3 flex items-center gap-1.5 text-[15px] font-semibold text-slate-900">
@@ -316,7 +216,6 @@ export default function Report() {
             </section>
           )}
 
-          {/* 问题类型分布 */}
           <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xs">
             <h2 className="mb-3 flex items-center gap-1.5 text-[15px] font-semibold text-slate-900">
               <BarChart3 className="h-4 w-4 text-brand" />
@@ -338,7 +237,6 @@ export default function Report() {
             </ul>
           </section>
 
-          {/* 各区县情况 */}
           {data.byDistrict.length > 0 && (
             <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xs">
               <h2 className="mb-2.5 text-[15px] font-semibold text-slate-900">各区县情况</h2>
@@ -361,7 +259,7 @@ export default function Report() {
                       </td>
                       <td>{d.n}</td>
                       <td>{d.fixed}</td>
-                      <td className="text-right font-medium">{rate(d.fixed, d.n)}%</td>
+                      <td className="text-right font-medium">{ratePercent(d.fixed, d.n)}%</td>
                     </tr>
                   ))}
                 </tbody>
@@ -369,14 +267,13 @@ export default function Report() {
             </section>
           )}
 
-          {/* 关注度最高的实拍点位 */}
           <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xs">
             <h2 className="mb-3 text-[15px] font-semibold text-slate-900">市民最关注的问题</h2>
             <ol className="space-y-2.5">
               {data.top.map((i) => (
                 <li key={i.id}>
                   <Link to={`/issue/${i.id}`} className="flex items-center gap-3 rounded-xl bg-slate-50 p-2.5 transition active:scale-[0.99] active:bg-slate-100">
-                    <img src={assetUrl(i.photo)} alt={i.title} className="h-14 w-14 shrink-0 rounded-lg bg-slate-200 object-cover" loading="lazy" />
+                    <img src={assetUrl(i.photo)} alt={i.title} width={56} height={56} className="h-14 w-14 shrink-0 rounded-lg bg-slate-200 object-cover" loading="lazy" />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5">
                         <StatusBadge status={i.status} />
@@ -392,7 +289,6 @@ export default function Report() {
             </ol>
           </section>
 
-          {/* 底部双操作按钮：保存长图 + 导出 PDF（原生 APK WebView 不支持 window.print，改提供复制链接在浏览器打印） */}
           <div className="no-print grid grid-cols-2 gap-2.5 pt-1">
             <button
               onClick={() => setPosterOpen(true)}
@@ -426,130 +322,32 @@ export default function Report() {
         </div>
       )}
 
-      {/* 城市选择弹窗 */}
       {pickerOpen && (
-        <div className="fixed inset-0 z-[1000] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center" onClick={() => setPickerOpen(false)}>
-          <div className="sheet-up safe-bottom flex max-h-[80vh] w-full max-w-md flex-col rounded-t-3xl bg-white px-5 pt-5 [--sb-pad:1.25rem] sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-[17px] font-bold text-slate-900">选择报告范围</h2>
-              <button onClick={() => setPickerOpen(false)} className="grid h-8 w-8 place-items-center rounded-full bg-slate-100 text-slate-500" aria-label="关闭">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="relative mb-3">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && query.trim()) selectCity(query.trim());
-                }}
-                placeholder="输入城市名（如：长春市、杭州市）"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-[14px] outline-none focus:border-brand focus:bg-white"
-              />
-            </div>
-
-            <div className="mb-3 flex flex-wrap gap-2">
-              <button
-                onClick={async () => {
-                  const g = userGeo?.city ? userGeo : await refreshGeo(false);
-                  if (g?.city) selectCity(g.city);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full bg-brand-soft px-3.5 py-1.5 text-[13px] font-medium text-brand"
-              >
-                <LocateFixed className="h-3.5 w-3.5" />
-                {userGeo?.city ? `当前定位：${userGeo.city}` : '重新定位当前城市'}
-              </button>
-              <button
-                onClick={() => selectCity('')}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-medium ${!activeCity ? 'bg-brand text-white' : 'bg-slate-100 text-slate-700'}`}
-              >
-                <Globe className="h-3.5 w-3.5" />
-                全国汇总
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto">
-              {query.trim() && !candidateCities.some((c) => c.city === query.trim()) && (
-                <button
-                  onClick={() => selectCity(query.trim())}
-                  className="mb-2 flex w-full items-center justify-between rounded-xl bg-brand-soft/60 px-3.5 py-2.5 text-[14px] font-medium text-brand"
-                >
-                  <span>查看「{query.trim()}」报告</span>
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              )}
-              <div className="grid grid-cols-3 gap-2">
-                {candidateCities.map((c) => (
-                  <button
-                    key={c.city}
-                    onClick={() => selectCity(c.city)}
-                    className={`rounded-xl border px-2.5 py-2 text-center text-[13px] transition active:scale-95 ${
-                      activeCity === c.city ? 'border-brand bg-brand-soft font-semibold text-brand' : 'border-slate-200/80 bg-white text-slate-700 active:bg-slate-50'
-                    }`}
-                  >
-                    <span className="block truncate">{c.city}</span>
-                    {c.issues > 0 && <span className="text-[11px] text-slate-400">{c.issues} 条</span>}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
+        <CityPickerModal
+          activeCity={activeCity}
+          userCity={userGeo?.city}
+          dataCities={dataCities}
+          onLocateCity={async () => (await refreshGeo(false))?.city || null}
+          onSelect={selectCity}
+          onClose={() => setPickerOpen(false)}
+        />
       )}
 
       {posterOpen && data && health && (
-        <ReportPoster
-          title={titleText}
-          score={health.score}
-          grade={health.grade}
-          gradeColor={health.color}
-          total={data.total}
-          byCategory={data.byCategory}
-          overview={parsed.overview || data.summary}
-          suggestions={parsed.suggestions}
-          onClose={() => setPosterOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <ReportPoster
+            title={titleText}
+            score={health.score}
+            grade={health.grade}
+            gradeColor={health.color}
+            total={data.total}
+            byCategory={data.byCategory}
+            overview={parsed.overview || data.summary}
+            suggestions={parsed.suggestions}
+            onClose={() => setPosterOpen(false)}
+          />
+        </Suspense>
       )}
-    </div>
-  );
-}
-
-function HealthRing({ score, color }: { score: number; color: string }) {
-  const r = 36;
-  const circ = 2 * Math.PI * r;
-  const offset = circ * (1 - score / 100);
-  return (
-    <div className="relative grid h-[88px] w-[88px] shrink-0 place-items-center">
-      <svg viewBox="0 0 88 88" className="h-full w-full -rotate-90">
-        <circle cx="44" cy="44" r={r} fill="none" stroke="#e2e8f0" strokeWidth="7.5" />
-        <circle
-          cx="44"
-          cy="44"
-          r={r}
-          fill="none"
-          stroke={color}
-          strokeWidth="7.5"
-          strokeLinecap="round"
-          strokeDasharray={circ}
-          strokeDashoffset={offset}
-          className="transition-all duration-700 ease-out"
-        />
-      </svg>
-      <div className="absolute text-center">
-        <span className="block text-[22px] font-bold leading-none text-slate-900">{score}</span>
-        <span className="mt-0.5 block text-[10px] text-slate-400">健康分</span>
-      </div>
-    </div>
-  );
-}
-
-function MiniStat({ n, label, good, danger }: { n: number | string; label: string; good?: boolean; danger?: boolean }) {
-  return (
-    <div className="rounded-xl bg-slate-50 py-1.5">
-      <p className={`text-[16px] font-bold leading-tight ${good ? 'text-emerald-600' : danger && Number(n) > 0 ? 'text-red-500' : 'text-slate-900'}`}>{n}</p>
-      <p className="mt-0.5 text-[10px] text-slate-500">{label}</p>
     </div>
   );
 }

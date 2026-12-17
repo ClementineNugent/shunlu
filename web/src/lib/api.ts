@@ -18,7 +18,26 @@ export type Issue = {
   confirmCount: number;
   nickname: string;
   isGuestAuthor?: boolean;
+  aiVerifiedFixed?: boolean;
+  aiVerifyNote?: string;
+  aiVerifiedAt?: number | null;
   createdAt: number;
+};
+
+export type NearbyIssue = Issue & {
+  distanceMeters: number;
+  sameCategory: boolean;
+  mine: boolean;
+  confirmedByMe: boolean;
+};
+
+export type PlaceItem = {
+  title: string;
+  address: string;
+  city: string;
+  district: string;
+  lat: number;
+  lng: number;
 };
 
 export type IssueDetail = Issue & {
@@ -31,6 +50,9 @@ export type IssueDetail = Issue & {
     type: 'reported' | 'fixed' | 'fixed_claim' | 'recheck';
     note: string;
     photo: string | null;
+    aiVerdict?: '' | 'fixed' | 'not_fixed' | 'uncertain';
+    aiConfidence?: number;
+    aiReason?: string;
     createdAt: number;
     nickname: string;
   }[];

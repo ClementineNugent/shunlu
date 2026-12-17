@@ -215,10 +215,130 @@ assert.equal(
   '访客转正后应继承积分并出现在排行榜中',
 );
 
-// 清理测试创建的记录
+// 清理第 8 节创建的记录
 token = guest.token;
 for (const gid of guestIssueIds) await ok(`/api/issues/${gid}`, { method: 'DELETE' });
 token = uA.token;
 await ok(`/api/issues/${targetIssue.id}`, { method: 'DELETE' });
 
-console.log('✅ 权限控制、重名拦截、私有草稿隔离、二次整改确认与游客分层权限全链路测试全部通过！');
+// 9. 50 米内同位置防重复检测 + 废弃草稿清理
+token = uA.token;
+const dupDraftA = await ok('/api/analyze', { method: 'POST', body: form({ image: new Blob([img], { type: 'image/jpeg' }) }) });
+const dupIssue = await ok('/api/issues', {
+  method: 'POST',
+  body: form({
+    draftId: dupDraftA.draftId,
+    lat: '39.9200',
+    lng: '116.4100',
+    address: '北京市朝阳区校门口盲道',
+    city: '北京市',
+    district: '朝阳区',
+    category: '盲道被占用',
+    title: '校门口单车占压盲道',
+  }),
+});
+token = uB.token;
+const nearbyHit = await ok('/api/issues/nearby?lat=39.92015&lng=116.4101&radius=50&category=%E7%9B%B2%E9%81%93%E8%A2%AB%E5%8D%A0%E7%94%A8');
+assert.ok(nearbyHit.items.some((x: any) => x.id === dupIssue.id && x.sameCategory === true && x.distanceMeters <= 50), '50 米内必须检测到已有同类路障');
+const nearbyMiss = await ok('/api/issues/nearby?lat=39.9250&lng=116.4100&radius=50');
+assert.equal(nearbyMiss.items.some((x: any) => x.id === dupIssue.id), false, '超出 50 米不得误报为重复');
+const unusedDraft = await ok('/api/analyze', { method: 'POST', body: form({ image: new Blob([img], { type: 'image/jpeg' }) }) });
+await ok(`/api/drafts/${unusedDraft.draftId}`, { method: 'DELETE' });
+const goneDraft = await rawCall(unusedDraft.photo);
+assert.equal(goneDraft.status, 404, '删除未使用草稿后草稿图应返回 404');
+
+// 10. AI 前后对比验真：上传清理后的新场景图，正式市民触发「AI 核验已整改」徽章
+const cleanImg = await sharp({ create: { width: 1200, height: 900, channels: 3, background: '#1e3a5f' } }).jpeg().toBuffer();
+const verifiedRes = await ok(`/api/issues/${dupIssue.id}/updates`, {
+  method: 'POST',
+  body: form({ type: 'fixed', photo: new Blob([cleanImg], { type: 'image/jpeg' }) }),
+});
+assert.equal(verifiedRes.status, 'fixed', 'AI 前后对比高置信度通过后应直接标为已整改');
+assert.equal(verifiedRes.aiVerifiedFixed, true, '必须返回 aiVerifiedFixed = true');
+const verifiedDetail = await ok(`/api/issues/${dupIssue.id}`);
+assert.equal(verifiedDetail.aiVerifiedFixed, true, '详情接口必须返回 AI 核验已整改状态');
+assert.ok(String(verifiedDetail.aiVerifyNote || '').length > 0, '详情接口应包含 AI 对比结论');
+const nearbyAfterFixed = await ok('/api/issues/nearby?lat=39.92015&lng=116.4101&radius=50');
+assert.equal(nearbyAfterFixed.items.some((x: any) => x.id === dupIssue.id), false, '已整改点位不得再触发防重复提醒');
+
+// 11. 出门前查「这一路顺不顺」：先获取真实步行路线，再在沿途 30%/70% 处放置两类路障进行端到端排查验证
+const baseRoute = await ok('/api/route/check', {
+  method: 'POST',
+  json: {
+    from: { lat: 39.9300, lng: 116.4200 },
+    to: { lat: 39.9390, lng: 116.4200 },
+    profile: 'all',
+  },
+});
+assert.ok(Array.isArray(baseRoute.polyline) && baseRoute.polyline.length >= 2, '应返回步行路线折线');
+assert.ok(baseRoute.distanceMeters >= 500, '路线距离应合理');
+const pt1 = baseRoute.polyline[Math.floor(baseRoute.polyline.length * 0.3)] || baseRoute.polyline[0];
+const pt2 = baseRoute.polyline[Math.floor(baseRoute.polyline.length * 0.7)] || baseRoute.polyline[baseRoute.polyline.length - 1];
+
+token = uA.token;
+const rDraft1 = await ok('/api/analyze', { method: 'POST', body: form({ image: new Blob([img], { type: 'image/jpeg' }) }) });
+const rIssue1 = await ok('/api/issues', {
+  method: 'POST',
+  body: form({
+    draftId: rDraft1.draftId,
+    lat: String(pt1.lat),
+    lng: String(pt1.lng),
+    address: '路线测试路前段',
+    city: '北京市',
+    district: '朝阳区',
+    category: '盲道被占用',
+    title: '盲道被共享单车占压',
+  }),
+});
+const rDraft2 = await ok('/api/analyze', { method: 'POST', body: form({ image: new Blob([img], { type: 'image/jpeg' }) }) });
+const rIssue2 = await ok('/api/issues', {
+  method: 'POST',
+  body: form({
+    draftId: rDraft2.draftId,
+    lat: String(pt2.lat),
+    lng: String(pt2.lng),
+    address: '路线测试路后段',
+    city: '北京市',
+    district: '朝阳区',
+    category: '缺少坡道或坡道损坏',
+    title: '路口缺少无障碍坡道',
+  }),
+});
+
+const routeBlind = await ok('/api/route/check', {
+  method: 'POST',
+  json: {
+    from: { lat: 39.9300, lng: 116.4200 },
+    to: { lat: 39.9390, lng: 116.4200 },
+    profile: 'blind',
+    bufferMeters: 55,
+  },
+});
+assert.ok(routeBlind.obstacles.some((o: any) => o.id === rIssue1.id && o.priority === 'critical'), '视障模式下盲道被占应标为重点提醒');
+assert.ok(routeBlind.obstacles.some((o: any) => o.id === rIssue2.id && o.priority === 'normal'), '视障模式下坡道破损仍应保留但非首要盲道提醒');
+assert.ok(String(routeBlind.summary).includes('未整改路障'), '应返回沿途总结文案');
+assert.ok(String(routeBlind.speechText).includes('顺路出行提醒'), '应返回语音播报文案');
+
+const routeWheel = await ok('/api/route/check', {
+  method: 'POST',
+  json: {
+    from: { lat: 39.9300, lng: 116.4200 },
+    to: { lat: 39.9390, lng: 116.4200 },
+    profile: 'wheelchair',
+    bufferMeters: 55,
+  },
+});
+assert.ok(routeWheel.obstacles.some((o: any) => o.id === rIssue2.id && o.priority === 'critical'), '轮椅模式下缺少坡道应标为重点提醒');
+
+const routeTooFar = await rawCall('/api/route/check', {
+  method: 'POST',
+  json: { from: { lat: 39.9, lng: 116.4 }, to: { lat: 31.2, lng: 121.5 }, profile: 'all' },
+});
+assert.equal(routeTooFar.status, 400, '超 30 公里跨城路线应返回 400 提示');
+
+// 清理新增测试点位
+await ok(`/api/issues/${dupIssue.id}`, { method: 'DELETE' });
+await ok(`/api/issues/${rIssue1.id}`, { method: 'DELETE' });
+await ok(`/api/issues/${rIssue2.id}`, { method: 'DELETE' });
+
+console.log('✅ 权限控制、防重复、AI 前后对比验真、出门前查顺路与游客分层权限全链路测试全部通过！');

@@ -73,6 +73,12 @@ html:not([data-type="software"]) :focus-visible {
   display: none;
 }
 
+/* 长列表渲染优化（rendering-content-visibility）：跳过离屏卡片的布局与绘制 */
+.cv-issue-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 122px;
+}
+
 /* 页面切换丝滑入场 */
 @keyframes pageEnter {
   from {

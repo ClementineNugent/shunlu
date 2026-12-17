@@ -19,13 +19,15 @@ export default function Admin() {
   const [err, setErr] = useState('');
 
   const load = () => {
-    api<Issue[]>('/api/admin/issues')
-      .then(setList)
-      .catch((e) => {
-        setErr(e.message);
-        if (e.message === '无权限') (sessionStorage.removeItem('shunlu.admin'), setHasToken(false));
-      });
-    api<AdminUser[]>('/api/admin/users').then(setUsers).catch(() => {});
+    Promise.all([
+      api<Issue[]>('/api/admin/issues')
+        .then(setList)
+        .catch((e) => {
+          setErr(e.message);
+          if (e.message === '无权限') (sessionStorage.removeItem('shunlu.admin'), setHasToken(false));
+        }),
+      api<AdminUser[]>('/api/admin/users').then(setUsers).catch(() => {}),
+    ]);
   };
   useEffect(() => {
     if (authed) load();

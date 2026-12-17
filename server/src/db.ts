@@ -61,11 +61,16 @@ CREATE TABLE IF NOT EXISTS issues (
   photo TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending',
   hidden INTEGER NOT NULL DEFAULT 0,
+  ai_verified_fixed INTEGER NOT NULL DEFAULT 0,
+  ai_verify_note TEXT NOT NULL DEFAULT '',
+  ai_verified_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_issues_city ON issues(city);
 CREATE INDEX IF NOT EXISTS idx_issues_user ON issues(user_id);
+CREATE INDEX IF NOT EXISTS idx_issues_geo ON issues(hidden, status, lat, lng);
+CREATE INDEX IF NOT EXISTS idx_issues_hidden_created ON issues(hidden, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS confirmations (
   issue_id TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
@@ -73,6 +78,7 @@ CREATE TABLE IF NOT EXISTS confirmations (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (issue_id, user_id)
 );
+CREATE INDEX IF NOT EXISTS idx_confirmations_user ON confirmations(user_id);
 
 CREATE TABLE IF NOT EXISTS updates (
   id TEXT PRIMARY KEY,
@@ -81,8 +87,13 @@ CREATE TABLE IF NOT EXISTS updates (
   type TEXT NOT NULL,
   note TEXT NOT NULL DEFAULT '',
   photo TEXT,
+  ai_verdict TEXT NOT NULL DEFAULT '',
+  ai_confidence INTEGER NOT NULL DEFAULT 0,
+  ai_reason TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_updates_issue_created ON updates(issue_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_updates_user_type ON updates(user_id, type);
 
 CREATE TABLE IF NOT EXISTS report_cache (
   key TEXT PRIMARY KEY,
@@ -105,6 +116,26 @@ if (!cols.includes('is_guest')) {
 const draftCols = (db.prepare('PRAGMA table_info(drafts)').all() as { name: string }[]).map((c) => c.name);
 if (!draftCols.includes('is_demo')) {
   db.exec('ALTER TABLE drafts ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
+}
+const issueCols = (db.prepare('PRAGMA table_info(issues)').all() as { name: string }[]).map((c) => c.name);
+if (!issueCols.includes('ai_verified_fixed')) {
+  db.exec('ALTER TABLE issues ADD COLUMN ai_verified_fixed INTEGER NOT NULL DEFAULT 0');
+}
+if (!issueCols.includes('ai_verify_note')) {
+  db.exec("ALTER TABLE issues ADD COLUMN ai_verify_note TEXT NOT NULL DEFAULT ''");
+}
+if (!issueCols.includes('ai_verified_at')) {
+  db.exec('ALTER TABLE issues ADD COLUMN ai_verified_at INTEGER');
+}
+const updateCols = (db.prepare('PRAGMA table_info(updates)').all() as { name: string }[]).map((c) => c.name);
+if (!updateCols.includes('ai_verdict')) {
+  db.exec("ALTER TABLE updates ADD COLUMN ai_verdict TEXT NOT NULL DEFAULT ''");
+}
+if (!updateCols.includes('ai_confidence')) {
+  db.exec('ALTER TABLE updates ADD COLUMN ai_confidence INTEGER NOT NULL DEFAULT 0');
+}
+if (!updateCols.includes('ai_reason')) {
+  db.exec("ALTER TABLE updates ADD COLUMN ai_reason TEXT NOT NULL DEFAULT ''");
 }
 
 // 将老用户的 token 迁移到 sessions 表（如果尚未存在），保障老设备平滑在线
@@ -172,6 +203,9 @@ export type IssueRow = {
   photo: string;
   status: 'pending' | 'reported' | 'fixed';
   hidden: number;
+  ai_verified_fixed?: number;
+  ai_verify_note?: string;
+  ai_verified_at?: number | null;
   created_at: number;
   updated_at: number;
 };

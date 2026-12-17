@@ -1,0 +1,149 @@
+import { Hono } from 'hono';
+import fs from 'node:fs';
+import path from 'node:path';
+import { AI_MOCK, CATEGORIES, summarizeCity } from '../ai.js';
+import { db, type IssueRow } from '../db.js';
+import { now } from '../lib/http.js';
+import { ISSUE_SELECT, publicIssue } from '../lib/issues.js';
+
+export const reportRoutes = new Hono();
+
+const VERSION_FILE = path.resolve(import.meta.dirname, '../../../version.json');
+let cachedVersion: { mtimeMs: number; data: Record<string, unknown> } | null = null;
+
+/** 缓存 version.json（按 mtime 自动失效），避免每次请求重复同步磁盘 I/O */
+function readVersion(): Record<string, unknown> {
+  try {
+    const stat = fs.statSync(VERSION_FILE);
+    if (cachedVersion && cachedVersion.mtimeMs === stat.mtimeMs) return cachedVersion.data;
+    const data = JSON.parse(fs.readFileSync(VERSION_FILE, 'utf8'));
+    cachedVersion = { mtimeMs: stat.mtimeMs, data };
+    return data;
+  } catch {
+    return { version: '1.0.0', versionCode: 1, notes: '', apkUrl: 'https://www.shunlu.cc.cd/shunlu.apk' };
+  }
+}
+
+reportRoutes.get('/api/version', (c) => {
+  c.header('cache-control', 'public, max-age=60');
+  return c.json(readVersion());
+});
+
+reportRoutes.get('/api/config', (c) => {
+  c.header('cache-control', 'public, max-age=60');
+  return c.json({ tmapKey: process.env.TMAP_KEY?.trim() || '', aiMock: AI_MOCK, categories: CATEGORIES });
+});
+
+reportRoutes.get('/api/stats', (c) => {
+  const s = db
+    .prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM issues WHERE hidden = 0) AS issues,
+        (SELECT COUNT(*) FROM issues WHERE hidden = 0 AND status = 'fixed') AS fixed,
+        (SELECT COUNT(*) FROM confirmations c JOIN issues i ON i.id = c.issue_id WHERE i.hidden = 0) AS confirmations,
+        (SELECT COUNT(DISTINCT city) FROM issues WHERE hidden = 0 AND city <> '') AS cities,
+        (SELECT COUNT(*) FROM users WHERE is_guest = 0) AS users`,
+    )
+    .get();
+  return c.json(s);
+});
+
+/** 排行榜：使用预聚合 CTE 替代每行 4 次相关子查询，显著降低大数据量下的查询延迟 */
+reportRoutes.get('/api/leaderboard', (c) => {
+  const city = c.req.query('city') || '';
+  const users = db
+    .prepare(
+      `WITH
+        issue_pts AS (
+          SELECT user_id, COUNT(*) AS all_cnt,
+                 SUM(CASE WHEN @city = '' OR city = @city THEN 1 ELSE 0 END) AS city_cnt
+          FROM issues WHERE hidden = 0 GROUP BY user_id
+        ),
+        confirm_pts AS (
+          SELECT i.user_id, COUNT(*) AS cnt
+          FROM confirmations c JOIN issues i ON i.id = c.issue_id
+          WHERE i.hidden = 0 GROUP BY i.user_id
+        ),
+        report_pts AS (
+          SELECT up.user_id, COUNT(*) AS cnt
+          FROM updates up JOIN issues i ON i.id = up.issue_id
+          WHERE up.type = 'reported' AND i.hidden = 0 GROUP BY up.user_id
+        ),
+        recheck_pts AS (
+          SELECT up.user_id, COUNT(*) AS cnt
+          FROM updates up JOIN issues i ON i.id = up.issue_id
+          WHERE up.type IN ('fixed','recheck','fixed_claim') AND i.hidden = 0 GROUP BY up.user_id
+        )
+       SELECT u.id, u.nickname,
+              COALESCE(ip.all_cnt, 0) * 10
+                + COALESCE(cp.cnt, 0) * 2
+                + COALESCE(rp.cnt, 0) * 5
+                + COALESCE(rc.cnt, 0) * 20 AS points,
+              COALESCE(ip.city_cnt, 0) AS issues
+       FROM users u
+       LEFT JOIN issue_pts ip ON ip.user_id = u.id
+       LEFT JOIN confirm_pts cp ON cp.user_id = u.id
+       LEFT JOIN report_pts rp ON rp.user_id = u.id
+       LEFT JOIN recheck_pts rc ON rc.user_id = u.id
+       WHERE u.is_guest = 0
+         AND (@city = '' OR COALESCE(ip.city_cnt, 0) > 0)
+         AND (COALESCE(ip.all_cnt, 0) * 10 + COALESCE(cp.cnt, 0) * 2 + COALESCE(rp.cnt, 0) * 5 + COALESCE(rc.cnt, 0) * 20) > 0
+       ORDER BY points DESC
+       LIMIT 50`,
+    )
+    .all({ city });
+
+  const cities = db
+    .prepare(
+      `SELECT city, COUNT(*) AS issues, SUM(status = 'fixed') AS fixed, COUNT(DISTINCT user_id) AS users
+       FROM issues WHERE hidden = 0 AND city <> '' GROUP BY city ORDER BY issues DESC LIMIT 50`,
+    )
+    .all();
+
+  return c.json({ users, cities });
+});
+
+reportRoutes.get('/api/report', async (c) => {
+  const city = c.req.query('city') || '';
+  const district = c.req.query('district') || '';
+  const where = ['hidden = 0'];
+  const params: string[] = [];
+  if (city) (where.push('city = ?'), params.push(city));
+  if (district) (where.push('district = ?'), params.push(district));
+  const w = where.join(' AND ');
+  const total = db
+    .prepare(
+      `SELECT COUNT(*) AS n, SUM(status='fixed') AS fixed, SUM(status='reported') AS reported,
+              SUM(severity=3) AS severe, COUNT(DISTINCT user_id) AS users
+       FROM issues WHERE ${w}`,
+    )
+    .get(...params) as Record<string, number>;
+  const byCategory = db.prepare(`SELECT category, COUNT(*) AS n FROM issues WHERE ${w} GROUP BY category ORDER BY n DESC`).all(...params);
+  const byDistrict = db
+    .prepare(`SELECT district, COUNT(*) AS n, SUM(status='fixed') AS fixed FROM issues WHERE ${w} AND district <> '' GROUP BY district ORDER BY n DESC LIMIT 20`)
+    .all(...params);
+  const wi = where.map((x) => `i.${x}`).join(' AND ');
+  const top = (
+    db.prepare(`${ISSUE_SELECT} WHERE ${wi} ORDER BY confirm_count DESC, i.severity DESC LIMIT 5`).all(...params) as IssueRow[]
+  ).map(publicIssue);
+  const scope = [city || '全国', district].filter(Boolean).join('');
+
+  let summary = '';
+  if (total.n > 0) {
+    const key = `${scope}:${total.n}:${total.fixed}`;
+    const cached = db.prepare('SELECT summary, created_at FROM report_cache WHERE key = ?').get(key) as
+      | { summary: string; created_at: number }
+      | undefined;
+    if (cached) summary = cached.summary;
+    else {
+      summary = await summarizeCity(scope, {
+        total,
+        byCategory,
+        byDistrict,
+        top: top.map((t) => ({ title: t.title, address: t.address, confirm: t.confirmCount, severity: t.severity })),
+      });
+      db.prepare('INSERT OR REPLACE INTO report_cache (key, summary, created_at) VALUES (?, ?, ?)').run(key, summary, now());
+    }
+  }
+  return c.json({ scope, total, byCategory, byDistrict, top, summary, generatedAt: now() });
+});
