@@ -34,7 +34,7 @@ export default function ReportTextCard({
       document.execCommand('copy');
       ta.remove();
     }
-    toast('已复制，可粘贴到 12345 平台或念给接线员');
+    toast(`已复制，可粘贴到 ${channel} 平台或念给接线员`);
   }
 
   return (
@@ -42,7 +42,7 @@ export default function ReportTextCard({
       <div className="flex items-center justify-between">
         <h2 className="flex items-center gap-1.5 text-[15px] font-semibold text-slate-900">
           <FileText className="h-4 w-4 text-brand" />
-          12345 反映文本
+          {channel} 反映文本
         </h2>
         <button onClick={() => setEditing((v) => !v)} className="inline-flex items-center gap-1 text-[13px] font-medium text-brand">
           <UserPen className="h-3.5 w-3.5" />

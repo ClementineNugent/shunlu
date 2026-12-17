@@ -176,10 +176,10 @@ export type IssueRow = {
   updated_at: number;
 };
 
-/** 积分：上报 +10，被确认 +2，标记已反映 +5，整改复查 +20 */
+/** 积分：上报 +10，被确认 +2，标记已反映 +5，整改复查 +20（均排除已下架问题） */
 export const POINTS_SQL = `
   (SELECT COUNT(*) FROM issues i WHERE i.user_id = u.id AND i.hidden = 0) * 10
   + (SELECT COUNT(*) FROM confirmations c JOIN issues i ON i.id = c.issue_id WHERE i.user_id = u.id AND i.hidden = 0) * 2
-  + (SELECT COUNT(*) FROM updates up WHERE up.user_id = u.id AND up.type = 'reported') * 5
-  + (SELECT COUNT(*) FROM updates up WHERE up.user_id = u.id AND up.type IN ('fixed','recheck','fixed_claim')) * 20
+  + (SELECT COUNT(*) FROM updates up JOIN issues i ON i.id = up.issue_id WHERE up.user_id = u.id AND up.type = 'reported' AND i.hidden = 0) * 5
+  + (SELECT COUNT(*) FROM updates up JOIN issues i ON i.id = up.issue_id WHERE up.user_id = u.id AND up.type IN ('fixed','recheck','fixed_claim') AND i.hidden = 0) * 20
 `;

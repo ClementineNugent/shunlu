@@ -1,4 +1,4 @@
-import { Check, CheckCircle2, ChevronLeft, ChevronRight, MapPin, RefreshCw, Share2, ThumbsUp, Trash2, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, ChevronLeft, ChevronRight, MapPin, Pencil, RefreshCw, Share2, ThumbsUp, Trash2, X, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { appHomePath } from '../App';
@@ -20,10 +20,12 @@ const UPDATE_TEXT: Record<IssueDetail['updates'][number]['type'], string> = {
 export default function IssuePage() {
   const { id } = useParams();
   const nav = useNavigate();
-  const { loggedIn, isGuest, ensureSession, openAuth, toast } = useApp();
+  const { config, loggedIn, isGuest, ensureSession, openAuth, toast } = useApp();
   const [issue, setIssue] = useState<IssueDetail | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editForm, setEditForm] = useState({ title: '', description: '', category: '', severity: 2 });
   const fileRef = useRef<HTMLInputElement>(null);
   const [recheckType, setRecheckType] = useState<'fixed' | 'recheck'>('fixed');
 
@@ -59,6 +61,33 @@ export default function IssuePage() {
       load();
     } catch (e) {
       toast((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openEdit() {
+    if (!issue) return;
+    setEditForm({
+      title: issue.title,
+      description: issue.description,
+      category: issue.category,
+      severity: issue.severity,
+    });
+    setEditing(true);
+  }
+
+  async function saveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editForm.title.trim()) return toast('标题不能为空');
+    setBusy(true);
+    try {
+      await api(`/api/issues/${id}`, { method: 'PATCH', json: editForm });
+      toast('已更新标记与反映文本');
+      setEditing(false);
+      load();
+    } catch (err) {
+      toast((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -108,9 +137,14 @@ export default function IssuePage() {
         <h1 className="text-[17px] font-semibold text-slate-900">问题详情</h1>
         <div className="ml-auto flex items-center gap-1 pr-1">
           {issue.canManage && (
-            <button onClick={removeIssue} className="grid h-9 w-9 place-items-center rounded-full text-red-500 active:bg-red-50" aria-label="删除我的标记" title="删除标记">
-              <Trash2 className="h-4 w-4" />
-            </button>
+            <>
+              <button onClick={openEdit} className="grid h-9 w-9 place-items-center rounded-full text-slate-600 active:bg-slate-100" aria-label="编辑标记" title="编辑标记">
+                <Pencil className="h-4 w-4" />
+              </button>
+              <button onClick={removeIssue} className="grid h-9 w-9 place-items-center rounded-full text-red-500 active:bg-red-50" aria-label="删除我的标记" title="删除标记">
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </>
           )}
           <button onClick={share} className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[14px] font-medium text-brand active:bg-brand-soft" aria-label="分享">
             <Share2 className="h-4 w-4" />
@@ -168,7 +202,7 @@ export default function IssuePage() {
             路过复查
           </h2>
           <p className="mt-1 text-[13px] text-slate-500">
-            再次路过时拍一张（同样自动审核并打码），满 2 位正式市民或原发布者确认后将正式标为「已整改」（积分 +20）
+            再次路过时拍照或从相册上传现场照（同样自动审核并打码），满 2 位正式市民或原发布者确认后将正式标为「已整改」（积分 +20）
           </p>
           {isGuest && (
             <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-amber-50 px-3 py-2 text-[12px] text-amber-800">
@@ -182,7 +216,6 @@ export default function IssuePage() {
             ref={fileRef}
             type="file"
             accept="image/*"
-            capture="environment"
             hidden
             onChange={async (e) => {
               const f = e.target.files?.[0];
@@ -245,6 +278,79 @@ export default function IssuePage() {
           </ol>
         </section>
       </div>
+
+      {editing && (
+        <div className="fixed inset-0 z-[1000] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center" onClick={() => setEditing(false)}>
+          <form
+            onSubmit={saveEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="sheet-up safe-bottom w-full max-w-md space-y-3.5 rounded-t-3xl bg-white px-5 pt-5 shadow-2xl [--sb-pad:1.5rem] sm:rounded-3xl"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-[17px] font-bold text-slate-900">编辑标记信息</h2>
+              <button type="button" onClick={() => setEditing(false)} className="grid h-8 w-8 place-items-center rounded-full bg-slate-100 text-slate-500" aria-label="关闭">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <label className="block">
+              <span className="text-[12px] font-medium text-slate-500">问题类型</span>
+              <select
+                value={editForm.category}
+                onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
+                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-[14px] text-slate-900 outline-none focus:border-brand focus:bg-white"
+              >
+                {(config?.categories || [issue.category]).map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div>
+              <span className="text-[12px] font-medium text-slate-500">影响程度</span>
+              <div className="mt-1 grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 p-1">
+                {[1, 2, 3].map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setEditForm({ ...editForm, severity: s })}
+                    className={`rounded-lg py-2 text-[13px] font-medium transition ${
+                      editForm.severity === s ? 'bg-white text-brand shadow-xs' : 'text-slate-500'
+                    }`}
+                  >
+                    {SEVERITY_TEXT[s]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="block">
+              <span className="text-[12px] font-medium text-slate-500">标题</span>
+              <input
+                value={editForm.title}
+                maxLength={20}
+                onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
+                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-[14px] outline-none focus:border-brand focus:bg-white"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[12px] font-medium text-slate-500">现场说明</span>
+              <textarea
+                value={editForm.description}
+                rows={3}
+                maxLength={200}
+                onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-[14px] outline-none focus:border-brand focus:bg-white"
+              />
+            </label>
+            <button
+              disabled={busy}
+              className="w-full rounded-xl bg-brand py-3 text-[15px] font-semibold text-white shadow-sm shadow-brand/25 disabled:opacity-60"
+            >
+              {busy ? '保存中…' : '保存修改并同步更新反映文本'}
+            </button>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

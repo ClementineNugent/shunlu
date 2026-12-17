@@ -1,4 +1,5 @@
-import { BarChart3, Camera, ChevronDown, ChevronRight, FileText, Globe, ImageDown, Lightbulb, LocateFixed, MapPin, Printer, Search, X } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { BarChart3, Camera, ChevronDown, ChevronRight, Copy, FileText, Globe, ImageDown, Lightbulb, LocateFixed, MapPin, Printer, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import CategoryIcon from '../components/CategoryIcon';
@@ -50,7 +51,8 @@ function parseSummary(text: string) {
 }
 
 export default function Report() {
-  const { userGeo, refreshGeo } = useApp();
+  const { userGeo, refreshGeo, toast } = useApp();
+  const isNative = Capacitor.isNativePlatform();
   const [params, setParams] = useSearchParams();
   const explicitAll = params.get('scope') === 'all';
   const paramCity = params.get('city') || '';
@@ -121,6 +123,22 @@ export default function Report() {
   const titleText = `${activeCity ? `${activeCity}${district}` : '全国'}无障碍体检报告`;
 
   const pendingCount = data ? Math.max(0, data.total.n - (data.total.reported || 0) - (data.total.fixed || 0)) : 0;
+  const isSmallSample = !!data && data.total.n > 0 && data.total.n < 10;
+
+  async function copyReportLink() {
+    const url = location.href;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    toast('已复制报告链接，粘贴到电脑或系统浏览器即可打印 PDF');
+  }
 
   return (
     <div className="min-h-full bg-surface pb-12">
@@ -217,11 +235,18 @@ export default function Report() {
             <div className="flex items-center gap-4">
               <HealthRing score={health.score} color={health.color} />
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[15px] font-bold text-slate-900">无障碍健康度</span>
                   <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${health.pill}`}>{health.grade}</span>
+                  {isSmallSample && (
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">局部参考</span>
+                  )}
                 </div>
-                <p className="mt-0.5 text-[11px] text-slate-400">综合整改率、反映进展与安全隐患占比评估</p>
+                <p className="mt-0.5 text-[11px] text-slate-400">
+                  {isSmallSample
+                    ? `当前样本较少（${data.total.n} 处），仅反映已记录点位情况`
+                    : '综合整改率、反映进展与安全隐患占比评估'}
+                </p>
                 <div className="mt-3 grid grid-cols-3 gap-2 text-center">
                   <MiniStat n={data.total.n} label="已记录" />
                   <MiniStat n={`${rate(data.total.fixed || 0, data.total.n)}%`} label="整改率" good />
@@ -367,7 +392,7 @@ export default function Report() {
             </ol>
           </section>
 
-          {/* 底部双操作按钮：保存长图 + 导出 PDF */}
+          {/* 底部双操作按钮：保存长图 + 导出 PDF（原生 APK WebView 不支持 window.print，改提供复制链接在浏览器打印） */}
           <div className="no-print grid grid-cols-2 gap-2.5 pt-1">
             <button
               onClick={() => setPosterOpen(true)}
@@ -376,13 +401,23 @@ export default function Report() {
               <ImageDown className="h-4 w-4" />
               保存长图分享
             </button>
-            <button
-              onClick={() => window.print()}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white py-3 text-[14px] font-semibold text-slate-700 transition active:scale-[0.98]"
-            >
-              <Printer className="h-4 w-4" />
-              导出 PDF
-            </button>
+            {isNative ? (
+              <button
+                onClick={copyReportLink}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white py-3 text-[14px] font-semibold text-slate-700 transition active:scale-[0.98]"
+              >
+                <Copy className="h-4 w-4" />
+                复制链接打 PDF
+              </button>
+            ) : (
+              <button
+                onClick={() => window.print()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white py-3 text-[14px] font-semibold text-slate-700 transition active:scale-[0.98]"
+              >
+                <Printer className="h-4 w-4" />
+                导出 PDF
+              </button>
+            )}
           </div>
 
           <p className="px-1 text-center text-[11px] leading-relaxed text-slate-400">

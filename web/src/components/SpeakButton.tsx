@@ -1,14 +1,23 @@
 import { Square, Volume2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store';
 
-/** 无障碍语音播报按钮（使用原生中文语音合成，方便视障人士与长辈收听） */
+/** 无障碍语音播报按钮（使用原生中文语音合成，带微信/WebView 静音卡死超时兜底） */
 export default function SpeakButton({ text, label = '语音播报', className = '' }: { text: string; label?: string; className?: string }) {
   const { toast } = useApp();
   const [speaking, setSpeaking] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  function clearWatchdog() {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }
 
   useEffect(() => {
     return () => {
+      clearWatchdog();
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
@@ -17,10 +26,11 @@ export default function SpeakButton({ text, label = '语音播报', className = 
 
   function toggle() {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      toast('当前浏览器暂不支持语音播报');
+      toast('当前浏览器暂不支持语音播报，建议使用系统浏览器或手机读屏');
       return;
     }
     const synth = window.speechSynthesis;
+    clearWatchdog();
     if (speaking) {
       synth.cancel();
       setSpeaking(false);
@@ -30,10 +40,35 @@ export default function SpeakButton({ text, label = '语音播报', className = 
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'zh-CN';
     u.rate = 0.96;
-    u.onend = () => setSpeaking(false);
-    u.onerror = () => setSpeaking(false);
+    const voices = synth.getVoices?.() || [];
+    const zhVoice = voices.find((v) => v.lang.toLowerCase().startsWith('zh'));
+    if (zhVoice) u.voice = zhVoice;
+
+    let started = false;
+    u.onstart = () => {
+      started = true;
+      clearWatchdog();
+    };
+    u.onend = () => {
+      clearWatchdog();
+      setSpeaking(false);
+    };
+    u.onerror = () => {
+      clearWatchdog();
+      setSpeaking(false);
+      if (!started) toast('当前浏览器内核暂不支持语音播报，可改用系统浏览器或手机读屏');
+    };
     setSpeaking(true);
     synth.speak(u);
+
+    // 微信内置浏览器/部分国产 WebView 中 speechSynthesis 存在但无中文引擎，会静默无声且不触发 onend
+    timerRef.current = window.setTimeout(() => {
+      if (!started && !synth.speaking) {
+        synth.cancel();
+        setSpeaking(false);
+        toast('当前浏览器内核暂不支持语音播报，可改用系统浏览器或手机读屏');
+      }
+    }, 1500);
   }
 
   return (

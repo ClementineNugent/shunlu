@@ -33,6 +33,7 @@ export default function Home() {
   const [sortBy, setSortBy] = useState<'latest' | 'nearest'>('latest');
   const [view, setView] = useState<'map' | 'list'>('map');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [clusterIssues, setClusterIssues] = useState<Issue[] | null>(null);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [places, setPlaces] = useState<PlaceItem[]>([]);
@@ -71,15 +72,16 @@ export default function Home() {
   }, [issues, userGeo]);
 
   useEffect(() => {
-    if (!selectedId && !searchOpen) return;
+    if (!selectedId && !clusterIssues && !searchOpen) return;
     const onBack = (e: Event) => {
       e.preventDefault();
       if (searchOpen) setSearchOpen(false);
+      else if (clusterIssues) setClusterIssues(null);
       else setSelectedId(null);
     };
     window.addEventListener('shunlu:back', onBack);
     return () => window.removeEventListener('shunlu:back', onBack);
-  }, [selectedId, searchOpen]);
+  }, [selectedId, clusterIssues, searchOpen]);
 
   useEffect(() => {
     if (searchOpen) window.setTimeout(() => searchInputRef.current?.focus(), 60);
@@ -120,6 +122,7 @@ export default function Home() {
   function jumpToIssue(item: Issue) {
     setCenter({ lat: item.lat, lng: item.lng });
     setZoom(16);
+    setClusterIssues(null);
     setSelectedId(item.id);
     if (item.city) setFocusLabel(item.city);
     setSearchOpen(false);
@@ -128,6 +131,7 @@ export default function Home() {
   function jumpToPlace(p: { title: string; city?: string; lat: number; lng: number }, nextZoom = 14) {
     setCenter({ lat: p.lat, lng: p.lng });
     setZoom(nextZoom);
+    setClusterIssues(null);
     setSelectedId(null);
     setFocusLabel(p.city || p.title);
     setQuery('');
@@ -162,6 +166,9 @@ export default function Home() {
   }, [issues, category, kw, sortBy, userGeo]);
 
   const selected = useMemo(() => issues.find((i) => i.id === selectedId) || null, [issues, selectedId]);
+  useEffect(() => {
+    setClusterIssues(null);
+  }, [category, kw]);
   const hasMap = !!config?.tmapKey;
   const effectiveView = hasMap ? view : 'list';
   const me = userGeo ? { lat: userGeo.lat, lng: userGeo.lng } : null;
@@ -179,7 +186,15 @@ export default function Home() {
           me={me}
           onSelect={(id) => {
             setSearchOpen(false);
+            setClusterIssues(null);
             setSelectedId(id);
+          }}
+          onSelectCluster={(list) => {
+            const rank: Record<Issue['status'], number> = { pending: 0, reported: 1, fixed: 2 };
+            const sorted = [...list].sort((a, b) => rank[a.status] - rank[b.status] || b.severity - a.severity || b.createdAt - a.createdAt);
+            setSearchOpen(false);
+            setSelectedId(null);
+            setClusterIssues(sorted);
           }}
         />
 
@@ -437,7 +452,7 @@ export default function Home() {
         </div>
 
         {/* 底部定位按钮与图例（未选中点位时显示，避开底部地图版权与审图号） */}
-        {!selected && (
+        {!selected && !clusterIssues && (
           <>
             <div
               className="absolute bottom-8 left-3.5 z-10 flex items-center gap-3 rounded-full bg-white/92 px-3 py-1.5 text-[11px] font-medium text-slate-600 shadow-md ring-1 ring-slate-900/5 backdrop-blur-md"
@@ -458,6 +473,39 @@ export default function Home() {
               <LocateFixed className="h-5 w-5" />
             </button>
           </>
+        )}
+
+        {/* 点击重合聚合点后的底部清单 */}
+        {!selected && clusterIssues && clusterIssues.length > 0 && (
+          <div className="sheet-up absolute inset-x-3.5 bottom-4 z-20 overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-slate-900/5">
+            <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-2.5">
+              <span className="text-[13px] font-semibold text-slate-900">此处共有 {clusterIssues.length} 处路障记录</span>
+              <button
+                onClick={() => setClusterIssues(null)}
+                className="grid h-7 w-7 place-items-center rounded-full bg-slate-100 text-slate-500"
+                aria-label="关闭重合点位列表"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <ul className="max-h-[42vh] divide-y divide-slate-100 overflow-y-auto px-3">
+              {clusterIssues.map((item) => (
+                <li key={item.id}>
+                  <Link to={`/issue/${item.id}`} className="flex items-center gap-2.5 py-2.5 active:bg-slate-50">
+                    <img src={assetUrl(item.photo)} alt={item.title} className="h-12 w-12 shrink-0 rounded-lg bg-slate-100 object-cover" loading="lazy" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <StatusBadge status={item.status} />
+                        <span className="truncate text-[11px] text-slate-500">{item.category}</span>
+                      </div>
+                      <p className="mt-0.5 truncate text-[14px] font-semibold text-slate-900">{item.title}</p>
+                    </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
 
         {/* 选中地图点位后的底部预览卡片 */}
@@ -586,8 +634,17 @@ export default function Home() {
               </button>
               <button
                 onClick={async () => {
-                  if (!userGeo) await locateMe();
-                  setSortBy('nearest');
+                  if (userGeo) {
+                    setSortBy('nearest');
+                    return;
+                  }
+                  const g = await refreshGeo(false);
+                  if (g) {
+                    setCenter({ lat: g.lat, lng: g.lng });
+                    setZoom(15);
+                    setFocusLabel('');
+                    setSortBy('nearest');
+                  }
                 }}
                 className={`rounded-full px-2.5 py-1 transition ${sortBy === 'nearest' ? 'bg-white text-brand shadow-2xs' : 'text-slate-500'}`}
               >

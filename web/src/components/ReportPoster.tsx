@@ -56,8 +56,18 @@ export default function ReportPoster({ title, score, grade, gradeColor, total, b
       e.preventDefault();
       onClose();
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
     window.addEventListener('shunlu:back', onBack);
-    return () => window.removeEventListener('shunlu:back', onBack);
+    window.addEventListener('keydown', onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('shunlu:back', onBack);
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+    };
   }, [onClose]);
 
   useEffect(() => {
@@ -95,8 +105,13 @@ export default function ReportPoster({ title, score, grade, gradeColor, total, b
       ctx.font = `24px ${font}`;
       ctx.fillText('顺路 · 城市无障碍环境体检', 48, 78);
       ctx.fillStyle = '#ffffff';
-      ctx.font = `bold 52px ${font}`;
-      ctx.fillText(title, 48, 148);
+      let titleSize = 52;
+      while (titleSize > 30) {
+        ctx.font = `bold ${titleSize}px ${font}`;
+        if (ctx.measureText(title).width <= W - 96) break;
+        titleSize -= 4;
+      }
+      ctx.fillText(title, 48, 148, W - 96);
       ctx.fillStyle = 'rgba(255,255,255,0.72)';
       ctx.font = `22px ${font}`;
       ctx.fillText(`生成日期：${new Date().toLocaleDateString('zh-CN')}`, 48, 195);

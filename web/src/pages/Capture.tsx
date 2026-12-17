@@ -8,7 +8,7 @@ import ReportTextCard from '../components/ReportTextCard';
 import { api, fetchAuthedBlobUrl, SEVERITY_TEXT } from '../lib/api';
 import { appHomePath } from '../App';
 import { DEFAULT_CENTER, locate } from '../lib/geo';
-import { compressImage } from '../lib/image';
+import { compressImage, readPhotoGps } from '../lib/image';
 import { useApp } from '../lib/store';
 
 type Analysis = { category: string; severity: number; title: string; description: string; department: string; channel: string };
@@ -26,22 +26,57 @@ export default function Capture() {
   const [draft, setDraft] = useState<{ id: string; photo: string; blurredCount: number; isDemo: boolean } | null>(null);
   const [form, setForm] = useState<Analysis | null>(null);
   const [demoReport, setDemoReport] = useState<{ reportText: string; channel: string; department: string } | null>(null);
+  const [demoPhoto, setDemoPhoto] = useState('');
   const [pos, setPos] = useState<Pos | null>(() => (userGeo ? { lat: userGeo.lat, lng: userGeo.lng } : null));
+  const [livePos, setLivePos] = useState<Pos | null>(() => (userGeo ? { lat: userGeo.lat, lng: userGeo.lng } : null));
+  const [posSource, setPosSourceState] = useState<'live' | 'exif' | 'album_no_exif'>('live');
+  const posSourceRef = useRef<'live' | 'exif' | 'album_no_exif'>('live');
+  const setPosSource = (s: 'live' | 'exif' | 'album_no_exif') => {
+    posSourceRef.current = s;
+    setPosSourceState(s);
+  };
   const [locError, setLocError] = useState('');
   const [geo, setGeo] = useState({ address: userGeo?.address || '', city: userGeo?.city || '', district: userGeo?.district || '' });
   const [doneId, setDoneId] = useState('');
+  const [doneChannel, setDoneChannel] = useState('12345');
   const mosaic = useRef<MosaicHandle>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const albumInput = useRef<HTMLInputElement>(null);
+  const blobUrlsRef = useRef<Set<string>>(new Set());
+
+  function trackBlobUrl(url: string) {
+    if (url.startsWith('blob:')) blobUrlsRef.current.add(url);
+    return url;
+  }
+
+  function revokeBlobUrl(url?: string | null) {
+    if (url && url.startsWith('blob:')) {
+      URL.revokeObjectURL(url);
+      blobUrlsRef.current.delete(url);
+    }
+  }
+
+  useEffect(() => {
+    const urls = blobUrlsRef.current;
+    return () => {
+      for (const u of urls) URL.revokeObjectURL(u);
+      urls.clear();
+    };
+  }, []);
 
   useEffect(() => {
     locate()
-      .then((p) => setPos(p))
+      .then((p) => {
+        setLivePos(p);
+        setPos((prev) => (prev && posSourceRef.current === 'exif' ? prev : p));
+      })
       .catch((e) => {
         setLocError(e.message);
         const s = sessionStorage.getItem('shunlu.center');
-        setPos(s ? JSON.parse(s) : DEFAULT_CENTER);
+        const fallback = s ? JSON.parse(s) : DEFAULT_CENTER;
+        setPos((prev) => prev || fallback);
       });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -52,13 +87,33 @@ export default function Capture() {
     return () => window.clearTimeout(t);
   }, [pos?.lat, pos?.lng]);
 
-  async function onFile(file?: File, isDemo = false) {
+  async function onFile(file?: File, source: 'camera' | 'album' | 'demo' = 'camera') {
     if (!file) return;
+    const isDemo = source === 'demo';
     const ready = await ensureSession();
     if (!ready) return;
-    setPreview(URL.createObjectURL(file));
+    revokeBlobUrl(preview);
+    revokeBlobUrl(draft?.photo);
+    revokeBlobUrl(demoPhoto);
+    setDemoPhoto('');
+    setPreview(trackBlobUrl(URL.createObjectURL(file)));
     setStep('analyzing');
     try {
+      // 压缩会剥离 EXIF，因此相册选图前先在本地读取原始 GPS 坐标，避免把街头路障误标到事后上传的室内位置
+      if (source === 'album') {
+        const photoGps = await readPhotoGps(file);
+        if (photoGps) {
+          setPos(photoGps);
+          setPosSource('exif');
+          setLocError('');
+        } else {
+          setPosSource('album_no_exif');
+        }
+      } else {
+        setPosSource('live');
+        if (livePos) setPos(livePos);
+      }
+
       const blob = await compressImage(file);
       const fd = new FormData();
       fd.append('image', blob, 'photo.jpg');
@@ -69,7 +124,7 @@ export default function Capture() {
         setStep('rejected');
         return;
       }
-      const blobUrl = await fetchAuthedBlobUrl(r.photo);
+      const blobUrl = trackBlobUrl(await fetchAuthedBlobUrl(r.photo));
       setDraft({ id: r.draftId, photo: blobUrl, blurredCount: r.blurredCount, isDemo: !!r.isDemo });
       setForm(r.analysis);
       setDemoReport(null);
@@ -86,7 +141,7 @@ export default function Capture() {
       if (!res.ok) throw new Error('示例图片加载失败');
       const blob = await res.blob();
       const file = new File([blob], 'demo-barrier.jpg', { type: 'image/jpeg' });
-      await onFile(file, true);
+      await onFile(file, 'demo');
     } catch (e) {
       toast((e as Error).message || '示例图加载失败');
     }
@@ -96,6 +151,9 @@ export default function Capture() {
     if (!draft || !form) return;
     setStep('submitting');
     try {
+      const editedBlob = await mosaic.current?.getBlob();
+      revokeBlobUrl(demoPhoto);
+      const nextDemoPhoto = editedBlob ? trackBlobUrl(URL.createObjectURL(editedBlob)) : draft.photo;
       const r = await api<{ reportText: string; channel: string; department: string }>(`/api/drafts/${draft.id}/preview-report`, {
         method: 'POST',
         json: {
@@ -106,6 +164,7 @@ export default function Capture() {
           address: geo.address || '示范路段人行道盲道处',
         },
       });
+      setDemoPhoto(nextDemoPhoto);
       setDemoReport(r);
       setStep('demoDone');
     } catch (e) {
@@ -134,10 +193,11 @@ export default function Capture() {
       fd.append('address', geo.address);
       fd.append('city', geo.city);
       fd.append('district', geo.district);
-      const edited = await mosaic.current?.getBlob();
-      if (edited) fd.append('image', edited, 'photo.jpg');
+      const manualRegions = mosaic.current?.getRegions() || [];
+      if (manualRegions.length > 0) fd.append('manualRegions', JSON.stringify(manualRegions));
       const r = await api('/api/issues', { method: 'POST', body: fd });
       setDoneId(r.id);
+      setDoneChannel(form.channel || '12345');
       setStep('done');
     } catch (e) {
       toast((e as Error).message);
@@ -169,7 +229,7 @@ export default function Capture() {
         onChange={(e) => {
           const f = e.target.files?.[0];
           e.target.value = '';
-          onFile(f, false);
+          onFile(f, 'camera');
         }}
       />
       <input
@@ -180,7 +240,7 @@ export default function Capture() {
         onChange={(e) => {
           const f = e.target.files?.[0];
           e.target.value = '';
-          onFile(f, false);
+          onFile(f, 'album');
         }}
       />
 
@@ -411,7 +471,31 @@ export default function Capture() {
           </section>
 
           <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xs">
-            <h2 className="mb-2.5 text-[15px] font-semibold text-slate-900">确认位置</h2>
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <h2 className="text-[15px] font-semibold text-slate-900">确认位置</h2>
+              {posSource === 'exif' && (
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">已读取照片拍摄位置</span>
+                  {livePos && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPos(livePos);
+                        setPosSource('live');
+                      }}
+                      className="text-[12px] font-medium text-brand underline"
+                    >
+                      改用当前位置
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            {posSource === 'album_no_exif' && !draft.isDemo && (
+              <p className="mb-2.5 rounded-xl bg-amber-50 px-3 py-2 text-[12px] text-amber-800">
+                相册照片不含位置信息，已先定位到当前位置，请核对或拖动下方地图对齐实际路障点。
+              </p>
+            )}
             {config?.tmapKey && pos ? (
               <>
                 <MapView className="h-52 overflow-hidden rounded-xl" tmapKey={config.tmapKey} center={pos} zoom={17} onCenterChange={setPos} />
@@ -437,10 +521,10 @@ export default function Capture() {
               {step === 'submitting' && <Loader2 className="h-4 w-4 animate-spin" />}
               {step === 'submitting'
                 ? draft.isDemo
-                  ? '正在生成 12345 文本预览…'
+                  ? `正在生成 ${form.channel} 文本预览…`
                   : '正在提交…'
                 : draft.isDemo
-                  ? '生成 12345 反映文本预览'
+                  ? `生成 ${form.channel} 反映文本预览`
                   : '提交，标到地图上'}
             </button>
           </div>
@@ -457,7 +541,7 @@ export default function Capture() {
               </span>
               <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-brand">试玩预览</span>
             </div>
-            <img src={draft.photo} alt="示例图打码效果" className="max-h-56 w-full rounded-xl bg-slate-950 object-contain" />
+            <img src={demoPhoto || draft.photo} alt="示例图打码效果" className="max-h-56 w-full rounded-xl bg-slate-950 object-contain" />
           </section>
 
           <ReportTextCard text={demoReport.reportText} channel={demoReport.channel} previewMode />
@@ -465,10 +549,13 @@ export default function Capture() {
           <div className="space-y-2.5 pt-1">
             <button
               onClick={() => {
+                revokeBlobUrl(draft.photo);
+                revokeBlobUrl(demoPhoto);
                 setStep('pick');
                 setDraft(null);
                 setForm(null);
                 setDemoReport(null);
+                setDemoPhoto('');
               }}
               className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-brand py-3.5 text-[15px] font-semibold text-white shadow-sm shadow-brand/25 transition active:scale-[0.98]"
             >
@@ -504,7 +591,7 @@ export default function Capture() {
               className="mt-6 flex w-full items-center justify-center gap-1.5 rounded-xl bg-brand py-3.5 text-[15px] font-semibold text-white shadow-sm shadow-brand/25 transition active:scale-[0.98]"
             >
               <FileText className="h-4 w-4" />
-              查看 12345 反映文本
+              查看 {doneChannel} 反映文本
             </button>
             {isGuest && (
               <button

@@ -61,12 +61,36 @@ assert.equal(otherPhoto.status, 403, '他人不得查看私有草稿图');
 const dupRename = await rawCall('/api/me', { method: 'PATCH', json: { nickname: nameA } });
 assert.equal(dupRename.status, 409, '改名不能冒用他人昵称');
 
-// 5. 提交问题 + 所有权删除校验
+// 5. 提交问题 + 防绕过审核校验（附带伪造 image 不得替换审核原图，且 manualRegions 服务端叠加生效）+ 所有权删除校验
 token = uA.token;
+const spoofImg = await sharp({ create: { width: 200, height: 200, channels: 3, background: '#ff0000' } }).jpeg().toBuffer();
 const created = await ok('/api/issues', {
   method: 'POST',
-  body: form({ draftId: a.draftId, lat: '39.9087', lng: '116.3975', address: '北京市东城区测试路 1 号', city: '北京市', district: '东城区' }),
+  body: form({
+    draftId: a.draftId,
+    lat: '39.9087',
+    lng: '116.3975',
+    address: '北京市东城区测试路 1 号',
+    city: '北京市',
+    district: '东城区',
+    image: new Blob([spoofImg], { type: 'image/jpeg' }),
+    manualRegions: JSON.stringify([{ x: 0.1, y: 0.1, w: 0.2, h: 0.2 }]),
+  }),
 });
+const createdDetail = await ok(`/api/issues/${created.id}`);
+const savedPhotoRes = await fetch(BASE + createdDetail.photo);
+assert.equal(savedPhotoRes.status, 200, '已发布照片应可访问');
+const savedMeta = await sharp(Buffer.from(await savedPhotoRes.arrayBuffer())).metadata();
+assert.equal(savedMeta.width, 1200, '前端附带的伪造 image 不得替换服务端审核原图');
+assert.equal(savedMeta.height, 900, '服务端手动叠加马赛克后应保持原图尺寸');
+
+// 5.1 编辑问题应同步重生成反映文本
+const patched = await ok(`/api/issues/${created.id}`, {
+  method: 'PATCH',
+  json: { title: '编辑后盲道破损标题', description: '编辑后详细现场说明', severity: 3 },
+});
+assert.ok(String(patched.reportText || '').includes('编辑后盲道破损标题'), '编辑问题后必须同步更新反映文本');
+
 token = uB.token;
 const stealDel = await rawCall(`/api/issues/${created.id}`, { method: 'DELETE' });
 assert.equal(stealDel.status, 403, '他人不得删除问题点');
@@ -90,12 +114,21 @@ const claim2 = await ok(`/api/issues/${created.id}/updates`, {
   body: form({ type: 'fixed', photo: new Blob([img], { type: 'image/jpeg' }) }),
 });
 assert.equal(claim2.status, 'fixed', '满 2 位市民确认后应正式变为 fixed');
+const meCBeforeDel = await ok('/api/me');
+assert.equal(meCBeforeDel.stats.points, 20, '复查确认应获得 20 积分');
 
-// 7. 原发布者有权删除自己的问题点
+// 7. 原发布者有权删除自己的问题点；删除后该问题上的复查积分应同步剔除
 token = uA.token;
 await ok(`/api/issues/${created.id}`, { method: 'DELETE' });
 const gone = await rawCall(`/api/issues/${created.id}`);
 assert.equal(gone.status, 404, '删除后应不可见');
+token = uC.token;
+const meCAfterDel = await ok('/api/me');
+assert.equal(meCAfterDel.stats.points, 0, '已下架/删除问题上的复查积分不得保留');
+
+// 7.1 弱默认密码 change-me 不得登录管理后台
+const weakAdmin = await rawCall('/api/admin/login', { method: 'POST', json: { password: 'change-me' } });
+assert.notEqual(weakAdmin.status, 200, '默认密码 change-me 不得允许登录管理后台');
 
 // 8. 游客分层权限全链路测试
 token = '';

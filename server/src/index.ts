@@ -8,7 +8,7 @@ import path from 'node:path';
 import { db, POINTS_SQL, type IssueRow, type User } from './db.js';
 import { hashPassword, newToken, safeEqual, verifyPassword } from './auth.js';
 import { AI_MOCK, CATEGORIES, analyzeImage, generateReport, moderateRecheckImage, summarizeCity, type Analysis } from './ai.js';
-import { UPLOAD_DIR, mapBoxToImage, moveImage, normalize, pixelate, saveImage, toAiCanvas } from './image.js';
+import { UPLOAD_DIR, mapBoxToImage, moveImage, normalize, parseManualRegions, pixelate, readImageSize, saveImage, toAiCanvas } from './image.js';
 import { reverseGeocode, searchPlaces } from './geo.js';
 
 const app = new Hono();
@@ -17,15 +17,44 @@ const now = () => Date.now();
 const MAX_IMAGE = 12 * 1024 * 1024;
 const SESSION_TTL = 30 * 86400_000;
 const ADMIN_TTL = 24 * 3600_000;
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'change-me';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD?.trim() || '';
+const ADMIN_PASSWORD_VALID = !!ADMIN_PASSWORD && ADMIN_PASSWORD !== 'change-me';
+const TRUST_PROXY_HOPS = Math.max(1, Number(process.env.TRUST_PROXY_HOPS || 1) || 1);
 const GUEST_ANALYZE_HOURLY = 5;
 const GUEST_DAILY_ISSUES = 3;
 const GUEST_RECHECK_HOURLY = 5;
 
 // ---------- 工具与鉴权 ----------
+function normalizeIp(raw?: string | null): string {
+  const s = String(raw || '').trim();
+  return s.startsWith('::ffff:') ? s.slice(7) : s;
+}
+
+function isTrustedProxyIp(ip: string): boolean {
+  return (
+    ip === '127.0.0.1' ||
+    ip === '::1' ||
+    ip.startsWith('10.') ||
+    ip.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(ip)
+  );
+}
+
+/** 仅当直连来源为本地/内网可信反代时，才读取反代追加在 X-Forwarded-For 右侧的真实客户端 IP，防止客户端伪造 Header 绕过限流 */
 function clientIp(c: Context): string {
+  const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming;
+  const peerIp = normalizeIp(incoming?.socket?.remoteAddress);
+  if (peerIp && !isTrustedProxyIp(peerIp)) return peerIp;
   const xff = c.req.header('x-forwarded-for');
-  return (xff ? xff.split(',')[0].trim() : c.req.header('x-real-ip')) || 'local';
+  if (xff) {
+    const parts = xff
+      .split(',')
+      .map((p) => normalizeIp(p))
+      .filter(Boolean);
+    if (parts.length > 0) return parts[Math.max(0, parts.length - TRUST_PROXY_HOPS)];
+  }
+  const realIp = normalizeIp(c.req.header('x-real-ip'));
+  return realIp || peerIp || 'local';
 }
 
 function getUser(c: Context): User | null {
@@ -161,7 +190,7 @@ app.get('/api/stats', (c) => {
       `SELECT
         (SELECT COUNT(*) FROM issues WHERE hidden = 0) AS issues,
         (SELECT COUNT(*) FROM issues WHERE hidden = 0 AND status = 'fixed') AS fixed,
-        (SELECT COUNT(*) FROM confirmations) AS confirmations,
+        (SELECT COUNT(*) FROM confirmations c JOIN issues i ON i.id = c.issue_id WHERE i.hidden = 0) AS confirmations,
         (SELECT COUNT(DISTINCT city) FROM issues WHERE hidden = 0 AND city <> '') AS cities,
         (SELECT COUNT(*) FROM users WHERE is_guest = 0) AS users`,
     )
@@ -324,8 +353,8 @@ app.get('/api/me', (c) => {
         (SELECT COUNT(*) FROM issues i WHERE i.user_id = u.id AND i.hidden = 0) AS issues,
         (SELECT COUNT(*) FROM issues i WHERE i.user_id = u.id AND i.hidden = 0 AND i.status = 'fixed') AS fixed,
         (SELECT COUNT(*) FROM confirmations c JOIN issues i ON i.id = c.issue_id WHERE i.user_id = u.id AND i.hidden = 0) AS confirmed,
-        (SELECT COUNT(*) FROM confirmations c WHERE c.user_id = u.id) AS helped,
-        (SELECT COUNT(*) FROM updates up WHERE up.user_id = u.id AND up.type IN ('fixed','recheck','fixed_claim')) AS rechecks,
+        (SELECT COUNT(*) FROM confirmations c JOIN issues i ON i.id = c.issue_id WHERE c.user_id = u.id AND i.hidden = 0) AS helped,
+        (SELECT COUNT(*) FROM updates up JOIN issues i ON i.id = up.issue_id WHERE up.user_id = u.id AND up.type IN ('fixed','recheck','fixed_claim') AND i.hidden = 0) AS rechecks,
         (SELECT COUNT(DISTINCT city) FROM issues i WHERE i.user_id = u.id AND i.hidden = 0 AND i.city <> '') AS cities
       FROM users u WHERE u.id = ?`,
     )
@@ -557,12 +586,21 @@ app.post('/api/issues', async (c) => {
   const lng = Number(body.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return c.json({ error: '缺少位置信息' }, 400);
 
+  // 安全防绕过：不再接受前端上传的整图覆盖 draft.photo，仅在服务端把手动涂抹坐标叠加到已过审且已自动打码的草稿原图上
   let photo: string;
-  const edited = await readImage(body.image).catch(() => null);
-  if (edited) {
-    const img = await normalize(edited);
-    photo = saveImage(img.buf, 'issues');
-    fs.rmSync(path.join(UPLOAD_DIR, draft.photo), { force: true });
+  const draftFull = path.join(UPLOAD_DIR, draft.photo);
+  if (typeof body.manualRegions === 'string' && body.manualRegions.trim()) {
+    const draftBuf = fs.readFileSync(draftFull);
+    const { width, height } = await readImageSize(draftBuf);
+    const manual = width > 0 && height > 0 ? parseManualRegions(body.manualRegions, width, height) : [];
+    if (manual.length > 0) {
+      const manualBlock = Math.max(10, Math.round(Math.max(width, height) / 40));
+      const blurred = await pixelate(draftBuf, manual, manualBlock);
+      photo = saveImage(blurred, 'issues');
+      fs.rmSync(draftFull, { force: true });
+    } else {
+      photo = moveImage(draft.photo, 'issues');
+    }
   } else {
     photo = moveImage(draft.photo, 'issues');
   }
@@ -645,15 +683,25 @@ app.patch('/api/issues/:id', async (c) => {
   const description = body.description !== undefined ? String(body.description).trim().slice(0, 200) : issue.description;
   const category = CATEGORIES.includes(body.category) ? String(body.category) : issue.category;
   const severity = [1, 2, 3].includes(Number(body.severity)) ? Number(body.severity) : issue.severity;
-  db.prepare('UPDATE issues SET title = ?, description = ?, category = ?, severity = ?, updated_at = ? WHERE id = ?').run(
-    title,
-    description,
-    category,
-    severity,
-    now(),
-    issue.id,
-  );
-  return c.json({ ok: true });
+  const changed =
+    title !== issue.title || description !== issue.description || category !== issue.category || severity !== issue.severity;
+  const reportText = changed
+    ? await generateReport({
+        category,
+        title,
+        description,
+        address: issue.address,
+        department: issue.department,
+        channel: issue.channel,
+        severity,
+        time: new Date(issue.created_at),
+      })
+    : issue.report_text;
+  db.prepare(
+    'UPDATE issues SET title = ?, description = ?, category = ?, severity = ?, report_text = ?, updated_at = ? WHERE id = ?',
+  ).run(title, description, category, severity, reportText, now(), issue.id);
+  if (changed) db.prepare('DELETE FROM report_cache').run();
+  return c.json({ ok: true, reportText });
 });
 
 app.delete('/api/issues/:id', (c) => {
@@ -839,6 +887,9 @@ app.get('/api/report', async (c) => {
 
 // ---------- 管理后台（随机过期 Session + 权限管理） ----------
 app.post('/api/admin/login', async (c) => {
+  if (!ADMIN_PASSWORD_VALID) {
+    return c.json({ error: '服务端尚未配置安全的管理密码（ADMIN_PASSWORD），管理后台密码登录已禁用' }, 503);
+  }
   if (!rateLimit(`admin:${clientIp(c)}`, 10, 600_000)) return c.json({ error: '尝试次数过多，请 10 分钟后再试' }, 429);
   const { password } = await c.req.json().catch(() => ({}));
   if (!safeEqual(String(password || ''), ADMIN_PASSWORD)) return c.json({ error: '密码错误' }, 401);
@@ -941,4 +992,7 @@ setInterval(() => {
 const port = Number(process.env.PORT || 8787);
 serve({ fetch: app.fetch, port }, () => {
   console.log(`顺路服务已启动：http://localhost:${port}  AI ${AI_MOCK ? '模拟模式' : '已接入通义千问'}  地图 ${process.env.TMAP_KEY ? '已配置' : '未配置 Key'}`);
+  if (!ADMIN_PASSWORD_VALID) {
+    console.warn('[security] 警告：未配置安全的 ADMIN_PASSWORD（或仍为默认值 change-me），/api/admin/login 已禁用。');
+  }
 });

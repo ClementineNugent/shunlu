@@ -231,13 +231,8 @@ export default function Me() {
             {me.badges.map((b) => {
               const Icon = BADGE_ICON[b.id] || Award;
               const unlocked = !me.isGuest && b.got;
-              return (
-                <li
-                  key={b.id}
-                  onClick={() => me.isGuest && openAuth('upgrade')}
-                  className={`text-center ${unlocked ? '' : 'opacity-45'} ${me.isGuest ? 'cursor-pointer' : ''}`}
-                  title={b.desc}
-                >
+              const content = (
+                <>
                   <div className={`mx-auto grid h-12 w-12 place-items-center rounded-2xl ${unlocked ? 'bg-brand-soft text-brand' : 'bg-slate-100 text-slate-400'}`} aria-hidden>
                     <Icon className="h-5 w-5" />
                   </div>
@@ -245,6 +240,17 @@ export default function Me() {
                   <span className="sr-only">
                     {unlocked ? '已获得' : '未解锁'}：{b.desc}
                   </span>
+                </>
+              );
+              return (
+                <li key={b.id} className={`text-center ${unlocked ? '' : 'opacity-45'}`} title={b.desc}>
+                  {me.isGuest ? (
+                    <button type="button" onClick={() => openAuth('upgrade')} className="w-full rounded-xl py-0.5 text-center">
+                      {content}
+                    </button>
+                  ) : (
+                    content
+                  )}
                 </li>
               );
             })}

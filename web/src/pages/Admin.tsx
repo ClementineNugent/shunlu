@@ -1,10 +1,16 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api, assetUrl, STATUS_TEXT, type Issue } from '../lib/api';
+import { useApp } from '../lib/store';
 
 type AdminUser = { id: string; nickname: string; role: 'user' | 'admin'; isGuest?: number; hasPassword: number; createdAt: number; issues: number };
 
 export default function Admin() {
-  const [authed, setAuthed] = useState(!!sessionStorage.getItem('shunlu.admin'));
+  const { loggedIn, role } = useApp();
+  const nav = useNavigate();
+  const [hasToken, setHasToken] = useState(!!sessionStorage.getItem('shunlu.admin'));
+  const isRoleAdmin = loggedIn && role === 'admin';
+  const authed = hasToken || isRoleAdmin;
   const [tab, setTab] = useState<'issues' | 'users'>('issues');
   const [showGuests, setShowGuests] = useState(false);
   const [pwd, setPwd] = useState('');
@@ -17,12 +23,13 @@ export default function Admin() {
       .then(setList)
       .catch((e) => {
         setErr(e.message);
-        if (e.message === '无权限') (sessionStorage.removeItem('shunlu.admin'), setAuthed(false));
+        if (e.message === '无权限') (sessionStorage.removeItem('shunlu.admin'), setHasToken(false));
       });
     api<AdminUser[]>('/api/admin/users').then(setUsers).catch(() => {});
   };
   useEffect(() => {
     if (authed) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authed]);
 
   async function patchIssue(id: string, body: object) {
@@ -48,9 +55,12 @@ export default function Admin() {
   }
 
   async function logout() {
-    await api('/api/admin/logout', { method: 'POST' }).catch(() => {});
-    sessionStorage.removeItem('shunlu.admin');
-    setAuthed(false);
+    if (hasToken) {
+      await api('/api/admin/logout', { method: 'POST' }).catch(() => {});
+      sessionStorage.removeItem('shunlu.admin');
+      setHasToken(false);
+    }
+    if (isRoleAdmin) nav('/me');
   }
 
   if (!authed)
@@ -63,7 +73,7 @@ export default function Admin() {
           try {
             const r = await api<{ token: string }>('/api/admin/login', { method: 'POST', json: { password: pwd } });
             sessionStorage.setItem('shunlu.admin', r.token);
-            setAuthed(true);
+            setHasToken(true);
             setPwd('');
           } catch (e) {
             setErr((e as Error).message);

@@ -66,15 +66,43 @@ export function mapBoxToImage(
   return { left, top, width: w, height: h };
 }
 
+export type PixelRegion = { left: number; top: number; width: number; height: number };
+
+/** 解析前端传来的归一化手动打码区域（0–1），映射到原图像素坐标并做边界与数量约束 */
+export function parseManualRegions(raw: unknown, width: number, height: number): PixelRegion[] {
+  if (!raw) return [];
+  let list: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  const out: PixelRegion[] = [];
+  for (const item of list.slice(0, 200)) {
+    const r = item as Record<string, unknown>;
+    const x = Number(r?.x);
+    const y = Number(r?.y);
+    const w = Number(r?.w);
+    const h = Number(r?.h);
+    if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) continue;
+    const left = Math.max(0, Math.min(width - 1, Math.floor(x * width)));
+    const top = Math.max(0, Math.min(height - 1, Math.floor(y * height)));
+    const rw = Math.min(width - left, Math.ceil(w * width));
+    const rh = Math.min(height - top, Math.ceil(h * height));
+    if (rw >= 4 && rh >= 4) out.push({ left, top, width: rw, height: rh });
+  }
+  return out;
+}
+
 /** 对指定区域打马赛克 */
-export async function pixelate(
-  buf: Buffer,
-  regions: { left: number; top: number; width: number; height: number }[],
-): Promise<Buffer> {
+export async function pixelate(buf: Buffer, regions: PixelRegion[], fixedBlock?: number): Promise<Buffer> {
   if (!regions.length) return buf;
   const overlays = await Promise.all(
     regions.map(async (r) => {
-      const block = Math.max(8, Math.round(Math.max(r.width, r.height) / 8));
+      const block = fixedBlock ? Math.max(8, Math.round(fixedBlock)) : Math.max(8, Math.round(Math.max(r.width, r.height) / 8));
       const small = await sharp(buf)
         .extract(r)
         .resize(Math.max(1, Math.round(r.width / block)), Math.max(1, Math.round(r.height / block)))
@@ -84,6 +112,11 @@ export async function pixelate(
     }),
   );
   return sharp(buf).composite(overlays).jpeg({ quality: 82, mozjpeg: true }).toBuffer();
+}
+
+export async function readImageSize(buf: Buffer): Promise<{ width: number; height: number }> {
+  const meta = await sharp(buf).metadata();
+  return { width: meta.width || 0, height: meta.height || 0 };
 }
 
 export function saveImage(buf: Buffer, sub = ''): string {
