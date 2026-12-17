@@ -9,6 +9,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'version.json'
+      - '.github/workflows/deploy.yml'
   workflow_dispatch:
 
 concurrency:
@@ -28,31 +29,30 @@ jobs:
 
       - name: Pull, build, and restart Shunlu on server
         run: |
-          ssh -o StrictHostKeyChecking=no root@"${{ secrets.DEPLOY_HOST }}" '
-            set -e
-            cd /opt/shunlu
-            cp -f web/dist/shunlu.apk /tmp/shunlu.apk 2>/dev/null || true
-            OLD_LOCK=$(sha256sum package-lock.json | awk "{print \$1}")
-            git fetch origin main
-            git reset --hard origin/main
-            NEW_LOCK=$(sha256sum package-lock.json | awk "{print \$1}")
-            if [ "$OLD_LOCK" != "$NEW_LOCK" ]; then
-              npm ci --no-audit --no-fund
-            fi
-            npm run build
-            mv -f /tmp/shunlu.apk web/dist/shunlu.apk 2>/dev/null || true
-            if [ -f server/data/shunlu.db ]; then
-              mkdir -p /opt/shunlu/backups
-              node -e '
-                const Database = require("./node_modules/better-sqlite3");
-                const db = new Database("server/data/shunlu.db", { readonly: true });
-                const ts = new Date().toISOString().replace(/[:.]/g, "-");
-                db.backup(`/opt/shunlu/backups/shunlu-${ts}.db`).then(() => db.close());
-              ' || true
-              ls -1t /opt/shunlu/backups/shunlu-*.db 2>/dev/null | tail -n +15 | xargs -r rm -f
-            fi
-            systemctl restart shunlu
-            sleep 2
-            curl -fsS http://127.0.0.1:8787/api/config > /dev/null
-            echo "AUTO_DEPLOY_OK"
-          '
+          ssh -o StrictHostKeyChecking=no root@"${{ secrets.DEPLOY_HOST }}" 'bash -se' <<'EOF'
+          cd /opt/shunlu
+          cp -f web/dist/shunlu.apk /tmp/shunlu.apk 2>/dev/null || true
+          OLD_LOCK=$(sha256sum package-lock.json | awk '{print $1}')
+          git fetch origin main
+          git reset --hard origin/main
+          NEW_LOCK=$(sha256sum package-lock.json | awk '{print $1}')
+          if [ "$OLD_LOCK" != "$NEW_LOCK" ]; then
+            npm ci --no-audit --no-fund
+          fi
+          npm run build
+          mv -f /tmp/shunlu.apk web/dist/shunlu.apk 2>/dev/null || true
+          if [ -f server/data/shunlu.db ]; then
+            mkdir -p /opt/shunlu/backups
+            node -e '
+              const Database = require("./node_modules/better-sqlite3");
+              const db = new Database("server/data/shunlu.db", { readonly: true });
+              const ts = new Date().toISOString().replace(/[:.]/g, "-");
+              db.backup(`/opt/shunlu/backups/shunlu-${ts}.db`).then(() => db.close());
+            ' || true
+            ls -1t /opt/shunlu/backups/shunlu-*.db 2>/dev/null | tail -n +15 | xargs -r rm -f
+          fi
+          systemctl restart shunlu
+          sleep 2
+          curl -fsS http://127.0.0.1:8787/api/config > /dev/null
+          echo "AUTO_DEPLOY_OK"
+          EOF
