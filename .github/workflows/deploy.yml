@@ -52,7 +52,19 @@ jobs:
             ls -1t /opt/shunlu/backups/shunlu-*.db 2>/dev/null | tail -n +15 | xargs -r rm -f
           fi
           systemctl restart shunlu
-          sleep 2
-          curl -fsS http://127.0.0.1:8787/api/config > /dev/null
+          OK=0
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:8787/api/config > /dev/null 2>&1; then
+              OK=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$OK" != "1" ]; then
+            echo "HEALTH_CHECK_FAILED"
+            systemctl status shunlu --no-pager -l || true
+            journalctl -u shunlu -n 40 --no-pager || true
+            exit 1
+          fi
           echo "AUTO_DEPLOY_OK"
           EOF
