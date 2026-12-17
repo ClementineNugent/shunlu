@@ -160,23 +160,23 @@ export default function IssuePage() {
 
       <div className="space-y-3.5 p-4">
         <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xs">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <StatusBadge status={issue.status} />
             {issue.aiVerifiedFixed && <AiVerifiedBadge />}
             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">{SEVERITY_TEXT[issue.severity]}</span>
-            <span className="ml-auto inline-flex items-center gap-1 text-[12px] text-slate-400">
-              <span>{issue.nickname}</span>
-              {issue.isGuestAuthor && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">访客</span>}
-              <span>· {timeAgo(issue.createdAt)}</span>
-            </span>
           </div>
-          <div className="mt-2.5 flex items-center justify-between gap-2">
-            <h2 className="flex min-w-0 items-center gap-2 text-[19px] font-bold text-slate-900">
-              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand">
-                <CategoryIcon category={issue.category} className="h-4 w-4" />
-              </span>
-              <span className="truncate">{issue.title}</span>
-            </h2>
+          <h2 className="mt-2.5 flex items-start gap-2 text-[19px] font-bold leading-snug text-slate-900">
+            <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand">
+              <CategoryIcon category={issue.category} className="h-4 w-4" />
+            </span>
+            <span className="min-w-0 flex-1 break-words">{issue.title}</span>
+          </h2>
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <span className="inline-flex min-w-0 items-center gap-1 text-[12px] text-slate-400">
+              <span className="truncate">{issue.nickname}</span>
+              {issue.isGuestAuthor && <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">访客</span>}
+              <span className="shrink-0">· {timeAgo(issue.createdAt)}</span>
+            </span>
             <SpeakButton
               className="shrink-0"
               text={`无障碍路障提示：${issue.title}。状态：${issue.aiVerifiedFixed ? 'AI 核验已整改' : STATUS_TEXT[issue.status]}，程度：${SEVERITY_TEXT[issue.severity]}。位置在${issue.address || '当前点位'}。现场说明：${issue.description}`}

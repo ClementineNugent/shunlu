@@ -32,6 +32,8 @@ export type RouteObstacle = RouteCandidateIssue & {
   offsetMeters: number;
   priority: 'critical' | 'normal';
   focusReason: string;
+  /** 同位置合并后的上报次数（>= 1） */
+  reportCount: number;
 };
 
 export type RouteAccessibilityReport = {
@@ -45,6 +47,8 @@ export type RouteAccessibilityReport = {
   summary: string;
   speechText: string;
   totalCount: number;
+  /** 合并去重前的原始沿途记录总数 */
+  rawReportCount: number;
   criticalCount: number;
   obstacles: RouteObstacle[];
 };
@@ -339,30 +343,77 @@ export function buildRouteSummary(
   return { rating, summary, speechText, criticalCount };
 }
 
-/** 端到端分析一条步行路线沿途所有未整改路障，按行走顺序排序并生成播报文案 */
+/**
+ * 将沿途同一位置的重复上报聚合成单条代表点位（保留最严重/最新记录并汇总上报次数），
+ * 避免同一路口/门口在路线清单里反复刷屏。
+ */
+export function mergeDuplicateRouteObstacles(raw: RouteObstacle[]): RouteObstacle[] {
+  if (raw.length <= 1) return raw;
+  const groups: RouteObstacle[][] = [];
+
+  for (const item of raw) {
+    let matched: RouteObstacle[] | null = null;
+    for (const g of groups) {
+      const rep = g[0];
+      const d = distanceMeters(item, rep);
+      // 35m 内视为完全同一位置；60m 内同类别也归为同一处路段问题
+      if (d <= 35 || (d <= 60 && item.category === rep.category)) {
+        matched = g;
+        break;
+      }
+    }
+    if (matched) matched.push(item);
+    else groups.push([item]);
+  }
+
+  return groups
+    .map((g) => {
+      const sorted = [...g].sort(
+        (a, b) =>
+          (a.priority === 'critical' ? 0 : 1) - (b.priority === 'critical' ? 0 : 1) ||
+          b.severity - a.severity ||
+          b.confirmCount - a.confirmCount ||
+          b.createdAt - a.createdAt,
+      );
+      const best = sorted[0];
+      const earliestAlong = Math.min(...g.map((x) => x.alongMeters));
+      const totalConfirm = g.reduce((acc, x) => acc + (x.confirmCount || 0), 0);
+      return {
+        ...best,
+        alongMeters: earliestAlong,
+        confirmCount: totalConfirm,
+        reportCount: g.length,
+      };
+    })
+    .sort((a, b) => a.alongMeters - b.alongMeters || (a.priority === 'critical' ? -1 : 1));
+}
+
+/** 端到端分析一条步行路线沿途所有未整改路障，合并同位置重复上报，按行走顺序排序并生成播报文案 */
 export function analyzeRouteAccessibility(
   route: WalkingRoute,
   candidates: RouteCandidateIssue[],
   profile: MobilityProfile = 'all',
   bufferMeters = 50,
 ): RouteAccessibilityReport {
-  const obstacles: RouteObstacle[] = [];
+  const rawObstacles: RouteObstacle[] = [];
   for (const item of candidates) {
     if (item.status === 'fixed') continue;
     const { offsetMeters, alongMeters } = projectPointToRoute(item, route.polyline);
     if (offsetMeters <= bufferMeters) {
       const { priority, focusReason } = classifyObstacleForProfile(item, profile);
-      obstacles.push({
+      rawObstacles.push({
         ...item,
         alongMeters: Math.round(alongMeters),
         offsetMeters: Math.round(offsetMeters),
         priority,
         focusReason,
+        reportCount: 1,
       });
     }
   }
 
-  obstacles.sort((a, b) => a.alongMeters - b.alongMeters || (a.priority === 'critical' ? -1 : 1));
+  rawObstacles.sort((a, b) => a.alongMeters - b.alongMeters || (a.priority === 'critical' ? -1 : 1));
+  const obstacles = mergeDuplicateRouteObstacles(rawObstacles);
 
   const { rating, summary, speechText, criticalCount } = buildRouteSummary(
     route.distanceMeters,
@@ -382,6 +433,7 @@ export function analyzeRouteAccessibility(
     summary,
     speechText,
     totalCount: obstacles.length,
+    rawReportCount: rawObstacles.length,
     criticalCount,
     obstacles,
   };

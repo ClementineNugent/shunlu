@@ -28,9 +28,9 @@ export default function CameraViewfinder({
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_38%,rgba(22,119,255,0.22),transparent_68%)]" />
 
         <div className="relative z-10 flex justify-center">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[12px] text-white/85 backdrop-blur-sm">
-            <ShieldCheck className="h-3.5 w-3.5 text-sky-300" />
-            免注册即拍 · 自动打码隐私并防 50 米重复标记
+          <span className="inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full bg-white/10 px-3 py-1 text-[11.5px] text-white/85 backdrop-blur-sm">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+            免注册即拍 · 自动打码 · 50 米防重复
           </span>
         </div>
 
@@ -40,7 +40,7 @@ export default function CameraViewfinder({
           <span className="pointer-events-none absolute bottom-0 left-0 h-5 w-5 rounded-bl-md border-b-2 border-l-2 border-white/45" />
           <span className="pointer-events-none absolute bottom-0 right-0 h-5 w-5 rounded-br-md border-b-2 border-r-2 border-white/45" />
           <p className="text-[19px] font-semibold tracking-tight">对准路障拍一张</p>
-          <p className="mt-1.5 max-w-[230px] text-[13px] leading-relaxed text-white/60">尽量让障碍物和周边路面同时入镜，方便定位核实</p>
+          <p className="mt-1.5 max-w-[216px] text-[13px] leading-relaxed text-white/60">尽量让障碍物和周边路面同时入镜，方便定位核实</p>
           {address && (
             <p className="mt-3 max-w-[260px] truncate rounded-full bg-black/25 px-3 py-1 text-[11px] text-white/70">
               {address}
@@ -90,9 +90,9 @@ export default function CameraViewfinder({
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1 text-[14px] font-semibold text-slate-900">
             <Sparkles className="h-4 w-4 shrink-0 text-brand" />
-            没有现成照片？用示例图试玩 AI 识别
+            <span className="truncate">没有现成照片？用示例图试玩 AI</span>
           </p>
-          <p className="mt-0.5 text-[12px] text-slate-500">一键体验自动识别、人脸车牌打码与 12345 文本（仅预览不入图）</p>
+          <p className="mt-0.5 text-[12px] leading-snug text-slate-500">一键体验自动识别、打码与 12345 文本（仅预览不入图）</p>
         </div>
       </button>
 

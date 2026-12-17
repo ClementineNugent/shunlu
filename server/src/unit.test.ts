@@ -123,6 +123,48 @@ describe('spatial module', () => {
     const box = boundingBox(39.9, 116.4, 50);
     assert.ok(box.maxLat > 39.9 && box.minLat < 39.9);
   });
+
+  it('merges duplicate reports at the same spot into one route obstacle with reportCount', () => {
+    const route: WalkingRoute = {
+      distanceMeters: 600,
+      durationMinutes: 8,
+      source: 'tencent',
+      estimated: false,
+      polyline: [
+        { lat: 39.9, lng: 116.4 },
+        { lat: 39.9054, lng: 116.4 },
+      ],
+    };
+    const mk = (id: string, lat: number, lng: number, severity: number, title: string): RouteCandidateIssue => ({
+      id,
+      lat,
+      lng,
+      address: '同一校门口',
+      city: '北京市',
+      district: '东城区',
+      category: '盲道被占用',
+      severity,
+      title,
+      description: '测试描述',
+      photo: '/uploads/issues/x.jpg',
+      status: 'pending',
+      confirmCount: 1,
+      createdAt: Date.now(),
+    });
+    // 同一位置 20 米内有 3 条重复提交，远处 300 米还有 1 条独立路障
+    const candidates: RouteCandidateIssue[] = [
+      mk('dup-1', 39.901, 116.4, 2, '单车占盲道-轻'),
+      mk('dup-2', 39.90112, 116.40005, 3, '私家车完全堵死盲道'),
+      mk('dup-3', 39.90105, 116.39996, 1, '单车占盲道-旧'),
+      mk('far-ok', 39.904, 116.4, 2, '另一处盲道占用'),
+    ];
+    const report = analyzeRouteAccessibility(route, candidates, 'all', 50);
+    assert.equal(report.rawReportCount, 4, '原始沿途记录应为 4 条');
+    assert.equal(report.totalCount, 2, '同位置重复提交应合并为 1 处，共 2 处不同点位');
+    assert.equal(report.obstacles[0].id, 'dup-2', '应保留隐患等级最高的记录作为代表');
+    assert.equal(report.obstacles[0].reportCount, 3, '同位置合并次数应为 3');
+    assert.equal(report.obstacles[1].reportCount, 1);
+  });
 });
 
 describe('recheck AI verification policy', () => {

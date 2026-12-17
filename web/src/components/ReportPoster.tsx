@@ -341,6 +341,8 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
+const NO_LINE_START = new Set('。，、；：！？）》】”’…,.!?;:)]}');
+
 function measureWrap(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
   const lines: string[] = [];
   let line = '';
@@ -350,9 +352,23 @@ function measureWrap(ctx: CanvasRenderingContext2D, text: string, maxW: number):
       line = '';
       continue;
     }
-    if (ctx.measureText(line + ch).width > maxW) {
-      lines.push(line);
-      line = ch;
+    const nextW = ctx.measureText(line + ch).width;
+    if (nextW > maxW) {
+      if (NO_LINE_START.has(ch)) {
+        if (nextW <= maxW + 18) {
+          lines.push(line + ch);
+          line = '';
+        } else if (line.length > 1) {
+          lines.push(line.slice(0, -1));
+          line = line.slice(-1) + ch;
+        } else {
+          lines.push(line + ch);
+          line = '';
+        }
+      } else {
+        lines.push(line);
+        line = ch;
+      }
     } else {
       line += ch;
     }

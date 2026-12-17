@@ -26,6 +26,13 @@ type Props = {
   inline?: boolean;
 };
 
+function shortEndpoint(label: string) {
+  const noProv = label.replace(/^(中国)?[^市区县]{1,6}省/, '');
+  const noCity = noProv.replace(/^[^市区县]{2,6}市(?=.{3,})/, '');
+  const noDist = noCity.replace(/^[^市区县]{1,5}[区县](?=.{3,})/, '');
+  return noDist || noCity || noProv || label;
+}
+
 export default function RouteCheckSheet({
   origin,
   destination,
@@ -37,7 +44,10 @@ export default function RouteCheckSheet({
   onClose,
   inline = false,
 }: Props) {
-  const [expanded, setExpanded] = useState(report.totalCount > 0 && report.totalCount <= 4);
+  // 默认仅在 <= 2 处路障时展开清单，避免底卡过高遮住地图路线
+  const [expanded, setExpanded] = useState(inline || (report.totalCount > 0 && report.totalCount <= 2));
+  const rawCount = report.rawReportCount ?? report.totalCount;
+  const mergedDupCount = Math.max(0, rawCount - report.totalCount);
 
   const tone =
     report.rating === 'smooth'
@@ -52,20 +62,34 @@ export default function RouteCheckSheet({
       className={
         inline
           ? 'overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm'
-          : 'sheet-up absolute inset-x-3.5 bottom-4 z-20 overflow-hidden rounded-2xl bg-white shadow-[0_14px_36px_rgba(15,23,42,0.18)] ring-1 ring-slate-900/5'
+          : 'sheet-up absolute inset-x-3.5 bottom-8 z-20 overflow-hidden rounded-[22px] bg-white shadow-[0_14px_38px_rgba(15,23,42,0.18)] ring-1 ring-slate-900/6'
       }
       aria-label="沿途无障碍路况总结"
     >
-      {/* 顶栏：起终点 + 距离/时长 + 换路线/关闭 */}
-      <div className="flex items-center gap-2 border-b border-slate-100 px-3.5 py-2.5">
+      {/* 顶部拖拽感握条（点击可快速折叠/展开清单） */}
+      {!inline && report.obstacles.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="flex w-full justify-center pb-0.5 pt-2"
+          aria-label={expanded ? '收起沿途路障清单' : '展开沿途路障清单'}
+        >
+          <span className="h-1 w-9 rounded-full bg-slate-200" />
+        </button>
+      )}
+
+      {/* 顶栏：起终点双侧独立截断（始终同时看见起点和终点）+ 距离/时长 + 换路线/关闭 */}
+      <div className="flex items-center gap-2 border-b border-slate-100 px-3.5 py-2">
         <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand">
           <Route className="h-4 w-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[13px] font-semibold text-slate-900">
-            {origin.label} → {destination.label}
-          </p>
-          <p className="text-[11px] text-slate-500">
+          <div className="flex min-w-0 items-center gap-1 text-[13px] font-semibold text-slate-900">
+            <span className="max-w-[44%] truncate">{shortEndpoint(origin.label)}</span>
+            <span className="shrink-0 text-slate-400">→</span>
+            <span className="min-w-0 flex-1 truncate">{shortEndpoint(destination.label)}</span>
+          </div>
+          <p className="mt-0.5 truncate text-[11px] text-slate-500">
             步行约 {formatMetersZh(report.distanceMeters)} · 约 {report.durationMinutes} 分钟
             {report.estimated ? '（直线估算）' : ''}
           </p>
@@ -73,14 +97,14 @@ export default function RouteCheckSheet({
         <button
           type="button"
           onClick={onEditRoute}
-          className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-[11.5px] font-medium text-slate-600 active:bg-slate-200"
+          className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-[11.5px] font-medium text-slate-600 transition active:bg-slate-200"
         >
           换路线
         </button>
         <button
           type="button"
           onClick={onClose}
-          className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-500"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-500 transition active:bg-slate-200"
           aria-label="退出路线排查"
         >
           <X className="h-4 w-4" />
@@ -88,34 +112,36 @@ export default function RouteCheckSheet({
       </div>
 
       {/* 出行需求切换（零延迟重算重点路障高亮与播报文案） */}
-      <div className="flex items-center gap-1.5 border-b border-slate-100 px-3.5 py-2" role="radiogroup" aria-label="按出行需求区分提醒">
-        {MOBILITY_PROFILES.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="radio"
-            aria-checked={profile === item.id}
-            onClick={() => onProfileChange(item.id)}
-            className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium transition ${
-              profile === item.id ? 'bg-brand text-white shadow-2xs' : 'bg-slate-100 text-slate-600 active:bg-slate-200'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
-        <div className="ml-auto shrink-0">
-          <SpeakButton text={report.speechText} label="语音播报" className="!px-2.5 !py-1 !text-[11.5px]" />
+      <div className="flex items-center gap-1 border-b border-slate-100 px-3 py-2" role="radiogroup" aria-label="按出行需求区分提醒">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
+          {MOBILITY_PROFILES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="radio"
+              aria-checked={profile === item.id}
+              onClick={() => onProfileChange(item.id)}
+              className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11.5px] font-medium transition ${
+                profile === item.id ? 'bg-brand text-white shadow-2xs' : 'bg-slate-100 text-slate-600 active:bg-slate-200'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <div className="shrink-0">
+          <SpeakButton text={report.speechText} label="播报" className="!px-2.5 !py-1 !text-[11.5px]" />
         </div>
       </div>
 
       {/* 一句话核心总结 */}
       <div className="px-3.5 py-2.5">
-        <div className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-[13px] leading-relaxed ${tone.box}`}>
+        <div className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-[12.5px] leading-relaxed ${tone.box}`}>
           <StatusIcon className={`mt-0.5 h-4 w-4 shrink-0 ${tone.iconCls}`} />
           <p className="font-medium">{report.summary}</p>
         </div>
 
-        {/* 沿途路障明细开关与列表 */}
+        {/* 沿途路障明细开关与去重后列表 */}
         {report.obstacles.length > 0 && (
           <div className="mt-2">
             <button
@@ -123,15 +149,15 @@ export default function RouteCheckSheet({
               onClick={() => setExpanded((v) => !v)}
               className="flex w-full items-center justify-between py-1 text-[12px] font-semibold text-slate-600"
             >
-              <span>
-                沿途未整改路障清单（{report.totalCount} 处
-                {report.criticalCount > 0 ? `，${report.criticalCount} 处重点提醒` : ''}）
+              <span className="truncate">
+                沿途 {report.totalCount} 处路障
+                {mergedDupCount > 0 ? `（已合并 ${rawCount} 条重复上报）` : report.criticalCount > 0 ? `（${report.criticalCount} 处重点提醒）` : ''}
               </span>
-              {expanded ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronUp className="h-4 w-4 text-slate-400" />}
+              {expanded ? <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" /> : <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />}
             </button>
 
             {expanded && (
-              <ul className="mt-1 max-h-[28vh] divide-y divide-slate-100 overflow-y-auto pr-0.5">
+              <ul className="mt-1 max-h-[24vh] divide-y divide-slate-100 overflow-y-auto pr-0.5">
                 {report.obstacles.map((obs, idx) => (
                   <li key={obs.id} className="flex items-center gap-2.5 py-2">
                     <button
@@ -158,6 +184,11 @@ export default function RouteCheckSheet({
                           <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10.5px] font-semibold text-white">
                             {formatMetersZh(obs.alongMeters)}处
                           </span>
+                          {(obs.reportCount || 1) > 1 && (
+                            <span className="rounded bg-brand-soft px-1.5 py-0.5 text-[10.5px] font-semibold text-brand">
+                              同处 {obs.reportCount} 次上报
+                            </span>
+                          )}
                           {obs.priority === 'critical' && (
                             <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-red-700">重点提醒</span>
                           )}

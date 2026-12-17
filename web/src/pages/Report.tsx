@@ -127,7 +127,7 @@ export default function Report() {
 
       <div className="bg-gradient-to-br from-brand to-brand-dark px-5 pb-14 pt-6 text-white">
         <p className="text-[12px] font-medium text-white/75">无障碍环境城市体检</p>
-        <h1 className="mt-1 text-[23px] font-bold tracking-tight">{titleText}</h1>
+        <h1 className="mt-1 text-[20px] font-bold leading-snug tracking-tight sm:text-[23px] [text-wrap:balance]">{titleText}</h1>
         <p className="mt-1 text-[12px] text-white/70">更新于 {data ? new Date(data.generatedAt).toLocaleString('zh-CN') : '…'}</p>
 
         {activeCity && data && data.byDistrict.length > 0 && (

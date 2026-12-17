@@ -87,7 +87,7 @@ export default function Landing() {
       <LandingHeader appUrl={appUrl} />
       <main id="top">
         <HeroSection appUrl={appUrl} proofLine={proofLine} stats={stats} heroRows={heroRows} />
-        <ProductFrameSection appUrl={appUrl} />
+        <ProductFrameSection appUrl={appUrl} stats={stats} />
         <CapabilitiesSection appUrl={appUrl} />
         <WorkflowSection />
         <FaqSection />

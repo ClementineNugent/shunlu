@@ -265,32 +265,11 @@ export default function Home() {
           onSelectCluster={handleSelectCluster}
         />
 
-        {searchMode && <div className="absolute inset-0 z-10 bg-slate-950/20 backdrop-blur-[1px]" onClick={() => setSearchMode(null)} />}
+        {/* 顶部柔光渐隐遮罩：让状态栏时间/电量图标与浮层卡片在浅色底图上清晰利落 */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-28 bg-gradient-to-b from-white/75 via-white/30 to-transparent" aria-hidden />
 
-        <div className="safe-top pointer-events-none absolute inset-x-0 top-0 z-20 px-3.5 [--st-pad:0.625rem]">
-          {searchMode ? (
-            <MapSearchPanel
-              initialMode={searchMode}
-              query={query}
-              onQueryChange={setQuery}
-              userCity={userGeo?.city}
-              defaultOrigin={defaultOrigin}
-              initialOrigin={routeSession?.origin || null}
-              initialDestination={routeSession?.destination || null}
-              profile={profile}
-              onProfileChange={setProfile}
-              routeLoading={routeLoading}
-              dataCities={dataCities}
-              recentIssues={issues}
-              matchedIssues={matchedIssues}
-              matchedCities={matchedCities}
-              onClose={() => setSearchMode(null)}
-              onSelectIssue={jumpToIssue}
-              onSelectPlace={jumpToPlace}
-              onCheckRoute={checkRoute}
-              onLocateOrigin={locateOriginPoint}
-            />
-          ) : (
+        {!searchMode && (
+          <div className="safe-top pointer-events-none absolute inset-x-0 top-0 z-20 px-3.5 [--st-pad:0.5rem]">
             <MapTopBar
               cityTag={cityTag}
               stats={stats}
@@ -305,8 +284,40 @@ export default function Home() {
               onViewChange={setView}
               onCategoryChange={setCategory}
             />
-          )}
-        </div>
+          </div>
+        )}
+
+        {/* 搜索/查顺路浮层覆盖在底栏之上（z-40），避免手机弹起输入法时底栏顶上来挤压视野 */}
+        {searchMode && (
+          <div className="fixed inset-0 z-40 bg-slate-950/30 backdrop-blur-[2px]" onClick={() => setSearchMode(null)}>
+            <div
+              className="safe-top mx-auto max-w-md px-3.5 [--st-pad:0.5rem]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <MapSearchPanel
+                initialMode={searchMode}
+                query={query}
+                onQueryChange={setQuery}
+                userCity={userGeo?.city}
+                defaultOrigin={defaultOrigin}
+                initialOrigin={routeSession?.origin || null}
+                initialDestination={routeSession?.destination || null}
+                profile={profile}
+                onProfileChange={setProfile}
+                routeLoading={routeLoading}
+                dataCities={dataCities}
+                recentIssues={issues}
+                matchedIssues={matchedIssues}
+                matchedCities={matchedCities}
+                onClose={() => setSearchMode(null)}
+                onSelectIssue={jumpToIssue}
+                onSelectPlace={jumpToPlace}
+                onCheckRoute={checkRoute}
+                onLocateOrigin={locateOriginPoint}
+              />
+            </div>
+          </div>
+        )}
 
         {!selected && !clusterIssues && !activeRouteReport && <MapLegendAndLocate onLocate={locateMe} />}
 

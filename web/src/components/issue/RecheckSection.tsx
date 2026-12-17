@@ -37,13 +37,13 @@ export default function RecheckSection({
   return (
     <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xs">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-1.5 text-[15px] font-semibold text-slate-900">
-          <RefreshCw className="h-4 w-4 text-brand" />
-          路过复查 · AI 前后对比验真
+        <h2 className="flex min-w-0 items-center gap-1.5 text-[15px] font-semibold text-slate-900">
+          <RefreshCw className="h-4 w-4 shrink-0 text-brand" />
+          <span className="truncate">路过复查 · AI 验真</span>
         </h2>
         {issue.aiVerifiedFixed && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80">
-            <ShieldCheck className="h-3.5 w-3.5" />
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
             AI 核验已整改
           </span>
         )}

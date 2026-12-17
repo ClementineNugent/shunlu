@@ -12,6 +12,7 @@ export type RouteObstacle = Pick<
   offsetMeters: number;
   priority: 'critical' | 'normal';
   focusReason: string;
+  reportCount?: number;
 };
 
 export type RouteCheckResult = {
@@ -25,6 +26,7 @@ export type RouteCheckResult = {
   summary: string;
   speechText: string;
   totalCount: number;
+  rawReportCount?: number;
   criticalCount: number;
   obstacles: RouteObstacle[];
 };
@@ -105,7 +107,10 @@ export function recomputeRouteForProfile(base: RouteCheckResult, profile: Mobili
 
   const highlights = (critical.length > 0 ? critical : obstacles)
     .slice(0, 3)
-    .map((o) => `${formatMetersZh(o.alongMeters)}处，${o.title}（${o.category}）`)
+    .map((o) => {
+      const dupText = (o.reportCount || 1) > 1 ? `，共${o.reportCount}次上报` : '';
+      return `${formatMetersZh(o.alongMeters)}处，${o.title}（${o.category}${dupText}）`;
+    })
     .join('；');
   const speechText = `顺路出行提醒：全程 ${distText}，预计步行 ${base.durationMinutes} 分钟，沿途共有 ${totalCount} 处未整改路障${focusClause}。请注意：${highlights}。建议提前规划绕行。`;
 

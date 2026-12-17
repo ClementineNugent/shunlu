@@ -110,33 +110,33 @@ export default function Admin() {
         <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-4">
           <table className="w-full text-[14px]">
             <thead>
-              <tr className="border-b text-left text-slate-500">
-                <th className="py-2">照片</th>
-                <th>问题</th>
-                <th>位置</th>
-                <th>上报人</th>
-                <th>状态</th>
-                <th>操作</th>
+              <tr className="border-b border-slate-200 text-left text-[13px] text-slate-500">
+                <th className="py-2.5 pr-3 font-medium">照片</th>
+                <th className="py-2.5 pr-3 font-medium">问题</th>
+                <th className="py-2.5 pr-3 font-medium">位置</th>
+                <th className="py-2.5 pr-3 font-medium">上报人</th>
+                <th className="py-2.5 pr-3 font-medium">状态</th>
+                <th className="py-2.5 font-medium">操作</th>
               </tr>
             </thead>
             <tbody>
               {list.map((i) => (
-                <tr key={i.id} className={`border-b align-top ${i.hidden ? 'opacity-40' : ''}`}>
-                  <td className="py-2">
+                <tr key={i.id} className={`border-b border-slate-100 align-top last:border-b-0 ${i.hidden ? 'opacity-45' : ''}`}>
+                  <td className="py-3 pr-3">
                     <a href={assetUrl(i.photo)} target="_blank" rel="noreferrer">
-                      <img src={assetUrl(i.photo)} alt="" className="h-16 w-16 rounded object-cover" />
+                      <img src={assetUrl(i.photo)} alt="" className="h-14 w-14 rounded-lg bg-slate-100 object-cover" />
                     </a>
                   </td>
-                  <td className="max-w-xs pr-2">
-                    <a href={`/issue/${i.id}`} target="_blank" rel="noreferrer" className="font-semibold text-brand">
+                  <td className="max-w-xs py-3 pr-3">
+                    <a href={`/issue/${i.id}`} target="_blank" rel="noreferrer" className="font-semibold text-brand hover:underline">
                       {i.title}
                     </a>
-                    <p className="text-slate-500">{i.category}</p>
+                    <p className="mt-0.5 text-[12.5px] text-slate-500">{i.category}</p>
                   </td>
-                  <td className="max-w-xs pr-2 text-slate-600">{i.address || `${i.lat.toFixed(4)},${i.lng.toFixed(4)}`}</td>
-                  <td className="pr-2">{i.nickname}</td>
-                  <td className="pr-2">
-                    <select value={i.status} onChange={(e) => patchIssue(i.id, { status: e.target.value })} className="rounded border px-1.5 py-1">
+                  <td className="max-w-xs py-3 pr-3 text-[13px] text-slate-600">{i.address || `${i.lat.toFixed(4)},${i.lng.toFixed(4)}`}</td>
+                  <td className="whitespace-nowrap py-3 pr-3 text-[13px] text-slate-700">{i.nickname}</td>
+                  <td className="py-3 pr-3">
+                    <select value={i.status} onChange={(e) => patchIssue(i.id, { status: e.target.value })} className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[13px] text-slate-700 outline-none focus:border-brand">
                       {Object.entries(STATUS_TEXT).map(([k, v]) => (
                         <option key={k} value={k}>
                           {v}
@@ -144,8 +144,8 @@ export default function Admin() {
                       ))}
                     </select>
                   </td>
-                  <td>
-                    <button onClick={() => patchIssue(i.id, { hidden: !i.hidden })} className={`rounded px-3 py-1 text-white ${i.hidden ? 'bg-slate-500' : 'bg-red-600'}`}>
+                  <td className="py-3">
+                    <button onClick={() => patchIssue(i.id, { hidden: !i.hidden })} className={`rounded-lg px-3 py-1 text-[13px] font-medium text-white transition ${i.hidden ? 'bg-slate-500 hover:bg-slate-600' : 'bg-red-600 hover:bg-red-700'}`}>
                       {i.hidden ? '恢复' : '下架'}
                     </button>
                   </td>
@@ -169,20 +169,20 @@ export default function Admin() {
           </div>
           <table className="w-full text-[14px]">
             <thead>
-              <tr className="border-b text-left text-slate-500">
-                <th className="whitespace-nowrap py-2 pr-3">昵称</th>
-                <th className="whitespace-nowrap pr-3">身份</th>
-                <th className="whitespace-nowrap pr-3">密码保护</th>
-                <th className="whitespace-nowrap pr-3">标记数</th>
-                <th className="whitespace-nowrap pr-3">创建时间</th>
-                <th className="whitespace-nowrap">权限操作</th>
+              <tr className="border-b border-slate-200 text-left text-[13px] text-slate-500">
+                <th className="whitespace-nowrap py-2.5 pr-3 font-medium">昵称</th>
+                <th className="whitespace-nowrap py-2.5 pr-3 font-medium">身份</th>
+                <th className="whitespace-nowrap py-2.5 pr-3 font-medium">密码保护</th>
+                <th className="whitespace-nowrap py-2.5 pr-3 font-medium">标记数</th>
+                <th className="whitespace-nowrap py-2.5 pr-3 font-medium">创建时间</th>
+                <th className="whitespace-nowrap py-2.5 font-medium">权限操作</th>
               </tr>
             </thead>
             <tbody>
               {users
                 .filter((u) => showGuests || !u.isGuest)
                 .map((u) => (
-                  <tr key={u.id} className="border-b">
+                  <tr key={u.id} className="border-b border-slate-100 last:border-b-0">
                     <td className="whitespace-nowrap py-2.5 pr-3 font-semibold text-slate-900">{u.nickname}</td>
                     <td className="whitespace-nowrap pr-3">
                       <span

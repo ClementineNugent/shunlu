@@ -9,9 +9,6 @@
 <meta name="page-type" content="software">
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
 <meta name="theme-color" content="#f6f7f9">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Reddit+Sans:wght@400..700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/system.css">
 <link rel="stylesheet" href="/assets/motion/motion.css">
 <link rel="stylesheet" href="/assets/layout/layout.css">
@@ -21,9 +18,9 @@
   --p-accent: #0e5fd8; --p-accent-ink: #f6f7f9; --p-action: #0e5fd8; --p-action-ink: #f6f7f9;
   --p-inv-bg: #111318; --p-inv-surface: #1e2025; --p-inv-ink: #f6f7f9; --p-inv-muted: #95979b;
   --p-inv-accent: #0e5fd8; --p-inv-accent-ink: #f6f7f9; --p-inv-action: #0e5fd8; --p-inv-action-ink: #f6f7f9;
-  --font-display: "Reddit Sans", system-ui, sans-serif;
-  --font-text: "Reddit Sans", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --font-display: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-text: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --display-weight: 500;
   --display-tracking: -0.03em;
   --display-tracking-xl: -0.04em;
@@ -56,19 +53,19 @@
 <main id="top" class="privacy-body">
   <div class="wrap">
     <h1>隐私与数据说明</h1>
-    <p class="t-lead" style="margin-top: var(--s-4); max-width: 60ch;">顺路为吉林大学高校公益开发团队维护的开源无障碍地图产品。本页说明照片、定位、资料卡与账号数据的处理方式。</p>
+    <p class="t-lead" style="margin-top: var(--s-4); max-width: 60ch;">顺路是吉林大学高校公益开发团队维护的开源无障碍地图产品（AI 青年行 · 2026 高校好事计划入选潜力支持项目）。本页说明照片、定位、路线查询、资料卡与账号数据的处理方式。</p>
     <div class="privacy-list">
       <div>
-        <h2>现场照片与自动打码</h2>
-        <p>上传的现场照片仅用于调用视觉大模型（阿里云百炼 qwen3-vl-plus）判断无障碍问题与定位人脸、车牌区域。服务端使用 sharp 立即抹除 EXIF 元数据并对人脸与车牌做像素马赛克处理，私有草稿图禁止公网直访，发布前支持手指手动补涂。</p>
+        <h2>现场照片、相册定位与自动打码</h2>
+        <p>上传的现场照片仅用于调用视觉大模型（阿里云百炼 qwen3-vl-plus）判断无障碍问题、定位人脸车牌以及在复查时做前后对比验真。从相册选取历史照片时，前端仅在本机轻量读取拍摄地 GPS 方便准确标点，压缩上传后服务端使用 sharp 立即抹除全部 EXIF 元数据并对人脸与车牌做像素马赛克处理；私有草稿图禁止公网直访，手动补涂仅回传归一化区域坐标由服务端叠加在已过审草稿图上。</p>
       </div>
       <div>
         <h2>举报人资料仅存本机</h2>
         <p>生成 12345 或 12315 反映文本时，可选填写的姓名与联系电话仅保存在当前设备的浏览器本地存储（localStorage）中，不上传服务器，也不会出现在公开地图点位中。</p>
       </div>
       <div>
-        <h2>定位授权与地图服务</h2>
-        <p>地理位置仅在你授权后用于标注路障坐标与逆地址解析。地图渲染与地点搜索使用腾讯位置服务，降级场景使用 OpenStreetMap（© OpenStreetMap contributors）。</p>
+        <h2>定位授权、路线排查与地图服务</h2>
+        <p>地理位置仅在你授权后用于标注路障坐标、50 米防重复检测、逆地址解析与「出门前查这一路顺不顺」步行路线避障查询。地图渲染、地点搜索与步行路径规划使用腾讯位置服务，配额受限时自动降级至 OpenStreetMap（© OpenStreetMap contributors）或直线投影提示。</p>
       </div>
       <div>
         <h2>游客模式、账号安全与开源协议</h2>

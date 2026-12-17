@@ -132,7 +132,9 @@ export function HeroSection({
                 下载 Android APK
               </a>
             </div>
-            <p className="hero__proof">{proofLine}</p>
+            <p className="hero__proof">
+              AI 青年行 · 2026 高校好事计划入选潜力支持项目。{proofLine}
+            </p>
           </div>
           <div
             className="hero__art span-6 start-7"
@@ -223,7 +225,7 @@ export function HeroSection({
               <div className="sl-note__line">
                 <i className="warn">!</i>
                 <span>
-                  <b>盲道被占用</b> · 隐患等级 高
+                  <b>盲道被占用</b> · 隐患高 · 50m 无重复
                 </span>
               </div>
               <div className="sl-note__line">
@@ -235,7 +237,7 @@ export function HeroSection({
               <div className="sl-note__line">
                 <i>✓</i>
                 <span>
-                  已生成 <b>12345</b> 规范反映文本
+                  已生成 <b>12345 / 12315</b> 规范反映文本
                 </span>
               </div>
             </div>
@@ -246,7 +248,10 @@ export function HeroSection({
   );
 }
 
-export function ProductFrameSection({ appUrl }: { appUrl: (path?: string) => string }) {
+export function ProductFrameSection({ appUrl, stats }: { appUrl: (path?: string) => string; stats: LandingStats | null }) {
+  const totalCount = stats ? stats.issues : 12;
+  const fixedCount = stats ? stats.fixed : 3;
+  const openCount = Math.max(0, totalCount - fixedCount);
   return (
     <section className="section ground-surface" id="product" aria-labelledby="product-h">
       <div className="wrap">
@@ -256,7 +261,7 @@ export function ProductFrameSection({ appUrl }: { appUrl: (path?: string) => str
           </div>
           <div className="span-6 start-7 stack-4">
             <p>
-              左侧按城市与区县汇总市民上传的无障碍点位，右侧直接生成援引《中华人民共和国无障碍环境建设法》的 12345 反映文本，复制后即可拨号或在线提交。
+              左侧按城市与区县汇聚市民实拍与点聚合记录，右侧按场景自动生成援引《中华人民共和国无障碍环境建设法》的 12345 / 12315 反映文本，复制后即可拨号或在线提交，修改点位后文书也会同步更新。
             </p>
             <p>
               <a className="link" href={appUrl('/report')}>
@@ -290,16 +295,13 @@ export function ProductFrameSection({ appUrl }: { appUrl: (path?: string) => str
               <div className="ui-win__body">
                 <nav className="ui-win__side" aria-hidden="true">
                   <span className="ui-win__nav is-on">
-                    全部点位<em>12</em>
+                    全部点位<em>{totalCount}</em>
                   </span>
                   <span className="ui-win__nav">
-                    待反映<em>5</em>
+                    未整改<em>{openCount}</em>
                   </span>
                   <span className="ui-win__nav">
-                    已反映<em>4</em>
-                  </span>
-                  <span className="ui-win__nav">
-                    已整改<em>3</em>
+                    已整改<em>{fixedCount}</em>
                   </span>
                   <span className="ui-win__label">分类</span>
                   <span className="ui-win__nav">
@@ -367,10 +369,10 @@ export function ProductFrameSection({ appUrl }: { appUrl: (path?: string) => str
               <aside className="ui-doc__note ui-panel is-on" aria-live="polite">
                 <div className="ui-doc__kind">
                   <span className="ui-doc__dot" />
-                  <span data-doc-kind>隐私脱敏</span>
+                  <span data-doc-kind>隐私与防绕过</span>
                 </div>
                 <div className="ui-doc__msg" data-doc-msg>
-                  已自动打码 2 处人脸与车牌，举报人联系方式仅存本机。
+                  自动打码 2 处人脸与车牌，手动补涂仅传坐标由服务端叠加，联系方式仅存本机。
                 </div>
                 <div className="ui-doc__where" data-doc-where>
                   sharp 服务端处理 · localStorage 本地存储
@@ -444,8 +446,8 @@ export function WorkflowSection() {
                 <p>提交前自动扫描 50 米内未整改记录，点一下即转为「我也遇到」避免扎堆。</p>
               </li>
               <li>
-                <span className="rows__name">举报资料不上传</span>
-                <p>姓名与电话仅存于本机 localStorage，草稿图禁止公网直访。</p>
+                <span className="rows__name">防绕过隐私保护</span>
+                <p>相册照片本地解析拍摄定位后全程抹除 EXIF，手动补涂仅回传坐标由服务端叠加到审核原图，姓名电话只存本机。</p>
               </li>
               <li>
                 <span className="rows__name">AI 前后对比验真</span>
@@ -573,7 +575,7 @@ export function LandingFooter({ appUrl }: { appUrl: (path?: string) => string })
                 <img src="/logo.svg" width={28} height={28} alt="" style={{ borderRadius: 7 }} />
                 顺路
               </a>
-              <p className="footer__lede">城市无障碍路障记录与地图，吉林大学高校公益开发团队维护。</p>
+              <p className="footer__lede">城市无障碍路障记录与避障地图 · AI 青年行 2026 高校好事计划入选潜力支持项目 · 吉林大学高校公益开发团队维护。</p>
             </div>
             <div className="span-2 footer__col">
               <h3>产品</h3>

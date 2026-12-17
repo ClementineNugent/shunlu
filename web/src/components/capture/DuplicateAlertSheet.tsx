@@ -31,8 +31,8 @@ export default function DuplicateAlertSheet({ items, confirmingId, onConfirmExis
             <AlertCircle className="h-5 w-5" />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 id="dup-dialog-title" className="text-[17px] font-bold leading-snug text-slate-900">
-              附近已经有同学标记过了，是不是同一处？
+            <h2 id="dup-dialog-title" className="text-[16.5px] font-bold leading-snug text-slate-900">
+              附近已有标记，是同一处吗？
             </h2>
             <p className="mt-1 text-[12.5px] leading-relaxed text-slate-500">
               50 米内发现 {items.length} 处未整改记录。点「我也遇到」直接帮它顶上去，集中关注度、地图更清爽。

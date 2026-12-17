@@ -3,12 +3,25 @@ import { api } from '../lib/api';
 
 type Stats = { issues: number; fixed: number };
 
-/** 冷启动暖心开屏缓冲（约 1.4s，后台同步加载地图与定位后丝滑渐隐） */
+const SPLASH_SEEN_KEY = 'shunlu.splash.seen';
+
+function shouldShowSplash(): boolean {
+  try {
+    if (sessionStorage.getItem(SPLASH_SEEN_KEY) === '1') return false;
+    sessionStorage.setItem(SPLASH_SEEN_KEY, '1');
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+/** 冷启动暖心开屏缓冲（每个会话仅展示一次，后台同步加载地图与定位后丝滑渐隐） */
 export default function Splash() {
-  const [phase, setPhase] = useState<'show' | 'fade' | 'gone'>('show');
+  const [phase, setPhase] = useState<'show' | 'fade' | 'gone'>(() => (shouldShowSplash() ? 'show' : 'gone'));
   const [stats, setStats] = useState<Stats | null>(null);
 
   useEffect(() => {
+    if (phase === 'gone') return;
     let alive = true;
     api<Stats>('/api/stats')
       .then((s) => alive && setStats(s))
@@ -20,6 +33,7 @@ export default function Splash() {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (phase === 'gone') return null;

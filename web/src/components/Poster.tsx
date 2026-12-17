@@ -220,14 +220,32 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
+const NO_LINE_START = new Set('。，、；：！？）》】”’…,.!?;:)]}');
+
 function wrap(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxW: number, lh: number) {
   let line = '';
   for (const ch of text) {
-    if (ctx.measureText(line + ch).width > maxW) {
-      ctx.fillText(line, x, y);
-      line = ch;
+    const nextW = ctx.measureText(line + ch).width;
+    if (nextW > maxW) {
+      if (NO_LINE_START.has(ch)) {
+        if (nextW <= maxW + 18) {
+          ctx.fillText(line + ch, x, y);
+          line = '';
+        } else if (line.length > 1) {
+          ctx.fillText(line.slice(0, -1), x, y);
+          line = line.slice(-1) + ch;
+        } else {
+          ctx.fillText(line + ch, x, y);
+          line = '';
+        }
+      } else {
+        ctx.fillText(line, x, y);
+        line = ch;
+      }
       y += lh;
-    } else line += ch;
+    } else {
+      line += ch;
+    }
   }
-  ctx.fillText(line, x, y);
+  if (line) ctx.fillText(line, x, y);
 }
