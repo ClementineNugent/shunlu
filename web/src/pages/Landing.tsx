@@ -80,7 +80,7 @@ export default function Landing() {
     ? `线上已标记 ${stats.issues} 处路障，核实整改 ${stats.fixed} 处，累计 ${stats.confirmations} 次市民确认，覆盖 ${stats.cities} 座城市。`
     : '线上已标记 12 处路障，核实整改 3 处，累计 20 次市民确认，覆盖 3 座城市。';
 
-  const versionLabel = ver ? `v${ver.version}` : 'v1.2.1';
+  const versionLabel = ver ? `v${ver.version}` : 'v1.3.0';
 
   return (
     <>

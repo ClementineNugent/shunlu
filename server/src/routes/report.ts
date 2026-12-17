@@ -25,7 +25,7 @@ function readVersion(): Record<string, unknown> {
 }
 
 reportRoutes.get('/api/version', (c) => {
-  c.header('cache-control', 'public, max-age=60');
+  c.header('cache-control', 'no-cache');
   return c.json(readVersion());
 });
 

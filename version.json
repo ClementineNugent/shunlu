@@ -1,6 +1,6 @@
 {
-  "version": "1.2.1",
-  "versionCode": 4,
-  "notes": "修复 App 内更新按钮无法唤起浏览器下载的问题；含免注册游客体验、示例图 AI 试玩、正式签名与海报保存相册。",
+  "version": "1.3.0",
+  "versionCode": 5,
+  "notes": "新增「出门前查顺路」避障路线、50 米防重复与同处上报自动合并、AI 前后对比验真，并全面升级移动端地图顶栏与路线卡交互。",
   "apkUrl": "https://www.shunlu.cc.cd/shunlu.apk"
 }

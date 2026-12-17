@@ -45,6 +45,16 @@ export function createApp(): Hono {
         c.header('cache-control', 'public, max-age=31536000, immutable');
       }
     });
+    // HTML 入口禁用强缓存，确保 WebView / 浏览器在每次发布后立刻热更新到最新构建
+    app.use('/*', async (c, next) => {
+      await next();
+      if (c.res.status === 200 && !c.res.headers.get('cache-control')) {
+        const ct = c.res.headers.get('content-type') || '';
+        if (ct.includes('text/html')) {
+          c.header('cache-control', 'no-cache');
+        }
+      }
+    });
     app.use('/*', serveStatic({ root }));
     app.get('*', serveStatic({ root, path: 'index.html' }));
   }
