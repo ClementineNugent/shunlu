@@ -38,7 +38,7 @@
 
 ```bash
 # 1. 安装依赖
-npm install
+npm ci
 
 # 2. 配置环境变量（可选；不配置也能以 AI 模拟模式 + 列表模式运行）
 cp .env.example .env
@@ -49,17 +49,24 @@ npm run dev
 ```
 
 启动后访问：
-- 前端 H5：`http://localhost:5173`
+- 前端 H5：`http://localhost:5173/app`（根路径为官网下载页）
 - 后端 API：`http://localhost:8787`
 - 管理后台：`http://localhost:5173/admin`
 
-运行类型检查、核心模块单元测试与全链路安全/功能冒烟测试（冒烟测试需先启动后端服务）：
+从仓库根目录运行检查。单元测试和数据库回归测试不需要启动服务，新建的测试数据只保存在内存中。
 
 ```bash
-npm run typecheck -w server
-npm test -w server
-npm run smoke -w server
+npm test       # 核心规则和 SQLite 查询回归测试
+npm run check  # 后端类型检查、测试、前端类型检查与生产构建
 ```
+
+全链路测试另行运行 `npm run smoke -w server`。请先在独立的测试副本启动后端，留空 `DASHSCOPE_API_KEY`，以便使用模拟 AI。测试默认连接 `http://localhost:8787`，会创建测试账号、上传照片并修改记录。不要连接生产环境。若要覆盖后台处置流程，在测试进程设置与该副本 `ADMIN_PASSWORD` 相同的 `SMOKE_ADMIN_PASSWORD`。
+
+### 路况与工单的区别
+
+- 工单状态记录处理进度。已整改点位在近 24 小时内再次收到“仍挡道”反馈时，路线会提示复发，工单仍保持已整改，直到有人正式重开。列表中的通行提示保留 48 小时。
+- 前后端共用 `shared/` 中的通行判断和语音摘要规则。路线服务不可用时，页面和播报都会说明是直线估算。没有上报记录并不能证明道路畅通。
+- 处理台可继续加载下一页。`GET /api/issues/actionable` 返回 `nextOffset`，为 `null` 时已到末页。后续请求把它作为 `offset` 传入，保持位置、城市、状态和页大小不变。任务有新增或状态变化时，刷新后可查看最新排序。
 
 ## 申请 API Key 指引
 
@@ -79,6 +86,8 @@ npm run build
 # 启动后端（自动托管 web/dist 与 /uploads）
 npm start
 ```
+
+向 `main` 提交代码前请先运行 `npm run check`，向该分支提交的 PR 也会自动执行相同检查。服务端部署流程在拉取新版本前为现有 SQLite 数据库创建在线备份，备份失败会中止发布。仅修改 `shared/` 中的共用规则也会触发服务端部署与 APK 构建。
 
 建议使用香港/海外服务器 + 域名 + Caddy 反向代理到 `127.0.0.1:8787` 自动签发 HTTPS 证书（浏览器调用摄像头和定位接口需要 HTTPS）。服务端限流默认读取本地反代追加在 `X-Forwarded-For` 右侧的真实客户端 IP（多级反代可通过 `TRUST_PROXY_HOPS` 调整），部署前务必在 `.env` 中配置非默认的 `ADMIN_PASSWORD`。
 
