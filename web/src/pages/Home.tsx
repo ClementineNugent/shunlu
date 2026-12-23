@@ -369,12 +369,12 @@ export default function Home() {
     setClusterIssues(sorted);
   }, []);
 
-  const defaultOrigin = useMemo<RoutePoint>(
+  const defaultOrigin = useMemo<RoutePoint | null>(
     () =>
       userGeo
         ? { lat: userGeo.lat, lng: userGeo.lng, label: userGeo.address || '我的位置' }
-        : { ...(center ?? DEFAULT_CENTER), label: focusLabel ? `${focusLabel}附近` : '当前地图中心' },
-    [userGeo, center, focusLabel],
+        : effectiveView === 'map' && center ? { ...center, label: '当前地图中心' } : null,
+    [userGeo, center, effectiveView],
   );
 
   const me = useMemo(() => (userGeo ? { lat: userGeo.lat, lng: userGeo.lng } : null), [userGeo?.lat, userGeo?.lng]);

@@ -403,13 +403,15 @@ function MapViewInner({
 
         if (cbRef.current.onCenterChange || cbRef.current.onViewportChange) {
           map.on('center_changed', () => {
+            if (destroyed) return;
+            const c = map.getCenter();
+            const point = { lat: c.getLat(), lng: c.getLng() };
+            // 上报时立即作废旧坐标和查重结果。浏览模式只在地图停稳后请求附近记录。
+            cbRef.current.onCenterChange?.(point);
+            if (!cbRef.current.onViewportChange) return;
             window.clearTimeout(centerTimer);
             centerTimer = window.setTimeout(() => {
-              if (destroyed) return;
-              const c = map.getCenter();
-              const point = { lat: c.getLat(), lng: c.getLng() };
-              cbRef.current.onCenterChange?.(point);
-              cbRef.current.onViewportChange?.(point);
+              if (!destroyed) cbRef.current.onViewportChange?.(point);
             }, 250);
           });
         }

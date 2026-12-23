@@ -8,6 +8,7 @@ import {
   GUEST_RECHECK_IP_HOURLY,
   isValidLatLng,
   now,
+  parseCoordinate,
   rateLimit,
   readImage,
   uid,
@@ -336,8 +337,8 @@ issueActionRoutes.post('/api/issues/:id/passability', async (c) => {
 
   const storedType = passStatus === 'passable' ? 'passable' : 'still_blocked';
   const note = String(body.note || '').trim().slice(0, 100);
-  const rawLat = Number(body.lat);
-  const rawLng = Number(body.lng);
+  const rawLat = parseCoordinate(body.lat);
+  const rawLng = parseCoordinate(body.lng);
 
   const commitPass = db.transaction(() => {
     const issue = db.prepare('SELECT * FROM issues WHERE id = ? AND hidden = 0').get(c.req.param('id')) as IssueRow | undefined;

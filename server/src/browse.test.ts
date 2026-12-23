@@ -88,6 +88,21 @@ it('rejects invalid pagination and missing or blank coordinates for distance sor
   }
 });
 
+it('distinguishes a missing coordinate from a real point on the equator', async () => {
+  for (const lat of ['', '%20']) {
+    const res = await issueRoutes.request('/api/issues/nearby?lat=' + lat + '&lng=116.4');
+    assert.equal(res.status, 400);
+  }
+  assert.equal((await issueRoutes.request('/api/issues/nearby?lat=0&lng=116.4')).status, 200);
+});
+
+it('does not rank tasks by a fictitious location when an optional coordinate is blank', async () => {
+  add('待处理');
+  const res = await issueRoutes.request('/api/issues/actionable?lat=%20&lng=116.4');
+  const data = await res.json() as { items: { distanceMeters: number | null }[] };
+  assert.equal(data.items[0].distanceMeters, null);
+});
+
 it('keeps same-named districts from different cities separate in the national report', async () => {
   add('长春记录', { city: '长春市' });
   add('北京记录');

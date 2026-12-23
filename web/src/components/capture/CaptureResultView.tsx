@@ -2,6 +2,7 @@ import { Camera, CheckCircle2, FileText, ShieldCheck, Sparkles } from 'lucide-re
 import ReportTextCard from '../ReportTextCard';
 
 export function DemoDoneView({
+  aiMock,
   blurredCount,
   photoSrc,
   reportText,
@@ -10,6 +11,7 @@ export function DemoDoneView({
   onRestart,
   onUpgrade,
 }: {
+  aiMock: boolean;
   blurredCount: number;
   photoSrc: string;
   reportText: string;
@@ -24,7 +26,7 @@ export function DemoDoneView({
         <div className="mb-2 flex items-center justify-between gap-2 text-[13px] font-medium text-emerald-700">
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="h-4 w-4 shrink-0" />
-            {blurredCount > 0 ? `示例图已自动打码 ${blurredCount} 处隐私` : '示例图已完成 AI 隐私核验'}
+            {aiMock ? '模拟识别，未执行自动打码' : blurredCount > 0 ? `示例图已自动打码 ${blurredCount} 处隐私` : '示例图未检测到需自动打码的区域'}
           </span>
           <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-brand">试玩预览</span>
         </div>

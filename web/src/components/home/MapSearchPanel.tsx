@@ -1,6 +1,7 @@
 import { ArrowUpDown, ChevronRight, Loader2, LocateFixed, MapPin, Navigation, Route, Search, Sparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, STATUS_COLOR, type Issue, type PlaceItem } from '../../lib/api';
+import { STATUS_COLOR, type Issue, type PlaceItem } from '../../lib/api';
+import { usePlaceSearch } from '../../lib/usePlaceSearch';
 import { distanceMeters, formatDistance } from '../../lib/geo';
 import { MOBILITY_PROFILES, type MobilityProfile, type RoutePoint } from '../../lib/route';
 
@@ -11,7 +12,7 @@ type Props = {
   query: string;
   onQueryChange: (q: string) => void;
   userCity?: string;
-  defaultOrigin: RoutePoint;
+  defaultOrigin: RoutePoint | null;
   initialOrigin?: RoutePoint | null;
   initialDestination?: RoutePoint | null;
   profile: MobilityProfile;
@@ -56,20 +57,18 @@ export default function MapSearchPanel({
   onLocateOrigin,
 }: Props) {
   const [mode, setMode] = useState<'search' | 'route'>(initialMode);
-  const [places, setPlaces] = useState<PlaceItem[]>([]);
-  const [placeLoading, setPlaceLoading] = useState(false);
   const [swappedTick, setSwappedTick] = useState(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const originInputRef = useRef<HTMLInputElement>(null);
+  const locateRevision = useRef(0);
   const destInputRef = useRef<HTMLInputElement>(null);
 
   // 路线规划模式下的起点与终点状态
   const [origin, setOrigin] = useState<RoutePoint | null>(initialOrigin || defaultOrigin);
   const [destination, setDestination] = useState<RoutePoint | null>(initialDestination || null);
-  const [activeField, setActiveField] = useState<'origin' | 'destination'>(initialDestination ? 'origin' : 'destination');
-  const [originInput, setOriginInput] = useState(initialOrigin?.label || defaultOrigin.label);
+  const [activeField, setActiveField] = useState<'origin' | 'destination'>(initialDestination || !origin ? 'origin' : 'destination');
+  const [originInput, setOriginInput] = useState(origin?.label || '');
   const [destInput, setDestInput] = useState(initialDestination?.label || '');
-  const [routeSuggestions, setRouteSuggestions] = useState<PlaceItem[]>([]);
-  const [routeSuggestLoading, setRouteSuggestLoading] = useState(false);
 
   const kw = query.trim();
   const routeKw = (activeField === 'origin' ? originInput : destInput).trim();
@@ -80,73 +79,15 @@ export default function MapSearchPanel({
   }, [initialMode]);
 
   useEffect(() => {
-    const input = mode === 'search' ? searchInputRef.current : destInputRef.current;
+    const input = mode === 'search' ? searchInputRef.current : originInputRef.current?.value ? destInputRef.current : originInputRef.current;
     if (input && !input.value) input.focus();
   }, [mode]);
 
-  // 搜地点/路障模式下的地点联想
-  useEffect(() => {
-    if (mode !== 'search' || !kw) {
-      setPlaces([]);
-      setPlaceLoading(false);
-      return;
-    }
-    const ctrl = new AbortController();
-    setPlaces([]);
-    setPlaceLoading(true);
-    const t = window.setTimeout(() => {
-      const qs = new URLSearchParams({ q: kw });
-      if (userCity) qs.set('region', userCity);
-      api<{ items: PlaceItem[] }>(`/api/place-search?${qs}`, { signal: ctrl.signal })
-        .then((r) => { if (!ctrl.signal.aborted) setPlaces(r.items || []); })
-        .catch(() => {
-          if (!ctrl.signal.aborted) setPlaces([]);
-        })
-        .finally(() => {
-          if (!ctrl.signal.aborted) setPlaceLoading(false);
-        });
-    }, 300);
-    return () => {
-      ctrl.abort();
-      window.clearTimeout(t);
-    };
-  }, [kw, mode, userCity]);
-
-  // 路线规划模式下的起/终点地点联想
-  useEffect(() => {
-    if (mode !== 'route' || !routeKw || routeKw === '我的位置' || routeKw === '当前地图中心') {
-      setRouteSuggestions([]);
-      setRouteSuggestLoading(false);
-      return;
-    }
-    const matchedSelected =
-      (activeField === 'origin' && origin?.label === routeKw) ||
-      (activeField === 'destination' && destination?.label === routeKw);
-    if (matchedSelected) {
-      setRouteSuggestions([]);
-      setRouteSuggestLoading(false);
-      return;
-    }
-    const ctrl = new AbortController();
-    setRouteSuggestions([]);
-    setRouteSuggestLoading(true);
-    const t = window.setTimeout(() => {
-      const qs = new URLSearchParams({ q: routeKw });
-      if (userCity) qs.set('region', userCity);
-      api<{ items: PlaceItem[] }>(`/api/place-search?${qs}`, { signal: ctrl.signal })
-        .then((r) => { if (!ctrl.signal.aborted) setRouteSuggestions(r.items || []); })
-        .catch(() => {
-          if (!ctrl.signal.aborted) setRouteSuggestions([]);
-        })
-        .finally(() => {
-          if (!ctrl.signal.aborted) setRouteSuggestLoading(false);
-        });
-    }, 280);
-    return () => {
-      ctrl.abort();
-      window.clearTimeout(t);
-    };
-  }, [routeKw, mode, activeField, userCity, origin?.label, destination?.label]);
+  const { items: places, loading: placeLoading, error: placeError } = usePlaceSearch(mode === 'search' ? kw : '', userCity);
+  const activePoint = activeField === 'origin' ? origin : destination;
+  const { items: routeSuggestions, loading: routeSuggestLoading, error: routeError } = usePlaceSearch(
+    mode === 'route' && !activePoint ? routeKw : '', userCity,
+  );
 
   // 真正按距离当前起点由近到远筛选并做空间去重（同处 60m 内只留 1 个代表路段并统计上报次数，绝不把外省标成「附近」）
   const nearbyCandidates = useMemo(() => {
@@ -204,6 +145,7 @@ export default function MapSearchPanel({
   function pickRoutePlace(p: PlaceItem) {
     const pt: RoutePoint = { lat: p.lat, lng: p.lng, label: p.title || p.address };
     if (activeField === 'origin') {
+      locateRevision.current++;
       setOrigin(pt);
       setOriginInput(pt.label);
       setActiveField('destination');
@@ -212,7 +154,6 @@ export default function MapSearchPanel({
       setDestination(pt);
       setDestInput(pt.label);
     }
-    setRouteSuggestions([]);
   }
 
   function swapEndpoints() {
@@ -227,7 +168,13 @@ export default function MapSearchPanel({
 
   function quickCheckToPlace(p: PlaceItem) {
     const dest: RoutePoint = { lat: p.lat, lng: p.lng, label: p.title || p.address };
-    onCheckRoute(defaultOrigin, dest, profile);
+    if (origin) onCheckRoute(origin, dest, profile);
+    else {
+      setDestination(dest);
+      setDestInput(dest.label);
+      setActiveField('origin');
+      setMode('route');
+    }
   }
 
   return (
@@ -295,13 +242,14 @@ export default function MapSearchPanel({
               >
                 <span className="relative z-10 h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500 ring-4 ring-emerald-500/15" aria-hidden />
                 <input
+                  ref={originInputRef}
                   value={originInput}
                   disabled={routeLoading}
                   onFocus={() => setActiveField('origin')}
                   onChange={(e) => {
+                    locateRevision.current++;
                     setOriginInput(e.target.value);
                     setOrigin(null);
-                    setRouteSuggestions([]);
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.nativeEvent.isComposing && !routeSuggestLoading && routeSuggestions.length) {
@@ -315,11 +263,13 @@ export default function MapSearchPanel({
                 <button
                   type="button"
                   onClick={async () => {
+                    const revision = ++locateRevision.current;
+                    setOrigin(null);
+                    setOriginInput('');
                     const pt = await onLocateOrigin();
-                    if (pt) {
+                    if (pt && revision === locateRevision.current) {
                       setOrigin(pt);
                       setOriginInput(pt.label);
-                      setRouteSuggestions([]);
                     }
                   }}
                   className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-brand transition active:scale-90 active:bg-brand-soft"
@@ -346,7 +296,6 @@ export default function MapSearchPanel({
                   onChange={(e) => {
                     setDestInput(e.target.value);
                     setDestination(null);
-                    setRouteSuggestions([]);
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.nativeEvent.isComposing && origin && !routeLoading && !routeSuggestLoading) {
@@ -356,7 +305,6 @@ export default function MapSearchPanel({
                         const pt = { lat: first.lat, lng: first.lng, label: first.title || first.address };
                         setDestination(pt);
                         setDestInput(pt.label);
-                        setRouteSuggestions([]);
                         onCheckRoute(origin, pt, profile);
                       }
                     }
@@ -427,6 +375,7 @@ export default function MapSearchPanel({
             </div>
           </div>
 
+          {routeError && <p role="alert" className="mt-3 text-sm text-rose-700">{routeError}</p>}
           {/* 联想地点列表 */}
           {(routeSuggestLoading || routeSuggestions.length > 0) && (
             <div className="mt-3 max-h-[34vh] overflow-y-auto border-t border-slate-100 pt-2">
@@ -705,7 +654,8 @@ export default function MapSearchPanel({
 
                 {issueLoading && <p role="status" className="text-center text-sm text-slate-500">正在搜索路障…</p>}
                 {issueError && <p role="alert" className="text-center text-sm text-rose-700">{issueError}</p>}
-                {!issueLoading && !issueError && !placeLoading && matchedIssues.length === 0 && matchedCities.length === 0 && places.length === 0 && (
+                {placeError && <p role="alert" className="text-center text-sm text-rose-700">{placeError}</p>}
+                {!issueLoading && !issueError && !placeLoading && !placeError && matchedIssues.length === 0 && matchedCities.length === 0 && places.length === 0 && (
                   <p className="py-6 text-center text-[13px] text-slate-400">未找到相关路障或地点，换个关键词试试</p>
                 )}
               </div>

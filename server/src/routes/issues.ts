@@ -5,7 +5,7 @@ import { CATEGORIES, generateReport, type Analysis } from '../ai.js';
 import { db, type IssueRow } from '../db.js';
 import { reverseGeocode } from '../geo.js';
 import { parseManualRegions, pixelate, readImageSize, saveImage, UPLOAD_DIR } from '../image.js';
-import { clientIp, GUEST_DAILY_ISSUES, isValidLatLng, now, rateLimit, uid } from '../lib/http.js';
+import { clientIp, GUEST_DAILY_ISSUES, isValidLatLng, now, parseCoordinate, rateLimit, uid } from '../lib/http.js';
 import { browseIssues, findNearbyDuplicates, ISSUE_SELECT, latestReopenTs, publicIssue, queryActionableIssues } from '../lib/issues.js';
 import { removeUploadQuietly, runTxWithPhotoCleanup } from '../lib/media.js';
 import { getUser, isAdmin } from '../lib/session.js';
@@ -15,8 +15,8 @@ export const issueRoutes = new Hono();
 // ---------- 50 米内同位置自动防重复检测 ----------
 issueRoutes.get('/api/issues/nearby', (c) => {
   if (!rateLimit(`nearby:${clientIp(c)}`, 120, 600_000)) return c.json({ error: '请求过于频繁' }, 429);
-  const lat = Number(c.req.query('lat'));
-  const lng = Number(c.req.query('lng'));
+  const lat = parseCoordinate(c.req.query('lat'));
+  const lng = parseCoordinate(c.req.query('lng'));
   if (!isValidLatLng(lat, lng)) return c.json({ error: '坐标无效' }, 400);
   const radius = Number(c.req.query('radius')) || 50;
   const category = c.req.query('category') || undefined;
@@ -35,11 +35,9 @@ issueRoutes.get('/api/issues/nearby', (c) => {
 // ---------- 附近待顺手确认 & 问题处理台聚合清单 ----------
 issueRoutes.get('/api/issues/actionable', (c) => {
   if (!rateLimit(`actionable:${clientIp(c)}`, 120, 600_000)) return c.json({ error: '请求过于频繁' }, 429);
-  const rawLat = c.req.query('lat');
-  const rawLng = c.req.query('lng');
-  const lat = rawLat !== undefined && rawLat !== '' ? Number(rawLat) : null;
-  const lng = rawLng !== undefined && rawLng !== '' ? Number(rawLng) : null;
-  const validPos = lat !== null && lng !== null && isValidLatLng(lat, lng);
+  const lat = parseCoordinate(c.req.query('lat'));
+  const lng = parseCoordinate(c.req.query('lng'));
+  const validPos = isValidLatLng(lat, lng);
   const city = c.req.query('city') || undefined;
   const status = c.req.query('status') || '';
   if (status !== '' && status !== 'pending' && status !== 'reported' && status !== 'processing' && status !== 'fixed' && status !== 'need_confirm') {
@@ -86,8 +84,8 @@ issueRoutes.post('/api/issues', async (c) => {
   if (draft.is_demo) return c.json({ error: '示例图试玩仅用于预览体验，不会写入公共地图' }, 400);
   const a = JSON.parse(draft.analysis) as Analysis;
 
-  const lat = Number(body.lat);
-  const lng = Number(body.lng);
+  const lat = parseCoordinate(body.lat);
+  const lng = parseCoordinate(body.lng);
   if (!isValidLatLng(lat, lng)) return c.json({ error: '缺少有效位置信息' }, 400);
 
   const category = CATEGORIES.includes(body.category as any) ? String(body.category) : a.category;
@@ -193,8 +191,8 @@ issueRoutes.get('/api/issues', (c) => {
   if (sort !== 'latest' && sort !== 'nearest') return c.json({ error: '排序方式无效' }, 400);
   let origin;
   if (sort === 'nearest') {
-    const lat = Number(c.req.query('lat')?.trim() || NaN);
-    const lng = Number(c.req.query('lng')?.trim() || NaN);
+    const lat = parseCoordinate(c.req.query('lat'));
+    const lng = parseCoordinate(c.req.query('lng'));
     if (!isValidLatLng(lat, lng)) return c.json({ error: '距离排序需要有效的位置' }, 400);
     origin = { lat, lng };
   }

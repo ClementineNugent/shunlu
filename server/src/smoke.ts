@@ -52,6 +52,7 @@ token = goodLogin.token;
 
 // 3. 私有草稿隔离校验
 const a = await ok('/api/analyze', { method: 'POST', body: form({ image: new Blob([img], { type: 'image/jpeg' }) }) });
+assert.equal(a.aiMock, (await ok('/api/config')).aiMock, '草稿必须标明是否使用模拟识别');
 const ownPhoto = await rawCall(a.photo);
 assert.equal(ownPhoto.status, 200, '本人可查看私有草稿图');
 const uB = await ok('/api/auth/register', { method: 'POST', json: { nickname: nameB, password: 'pass1234' } });
@@ -65,6 +66,11 @@ assert.equal(dupRename.status, 409, '改名不能冒用他人昵称');
 
 // 5. 提交问题 + 防绕过审核校验（附带伪造 image 不得替换审核原图，且 manualRegions 服务端叠加生效）+ 所有权删除校验
 token = uA.token;
+const missingLat = await rawCall('/api/issues', {
+  method: 'POST',
+  body: form({ draftId: a.draftId, lat: ' ', lng: '116.3975', city: '北京市' }),
+});
+assert.equal(missingLat.status, 400, '缺少坐标时不得发布或消耗草稿');
 const spoofImg = await sharp({ create: { width: 200, height: 200, channels: 3, background: '#ff0000' } }).jpeg().toBuffer();
 const created = await ok('/api/issues', {
   method: 'POST',
