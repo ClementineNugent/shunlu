@@ -1,6 +1,6 @@
 {
-  "version": "1.3.0",
-  "versionCode": 5,
-  "notes": "新增「出门前查顺路」避障路线、50 米防重复与同处上报自动合并、AI 前后对比验真，并全面升级移动端地图顶栏与路线卡交互。",
+  "version": "1.4.0",
+  "versionCode": 6,
+  "notes": "新增顺手确认通行与四阶段问题处理闭环、Android 原生语音播报与无障碍弹窗焦点管理，统一路线受阻提醒，并加固 AI 审核、静态缓存与会话安全。",
   "apkUrl": "https://www.shunlu.cc.cd/shunlu.apk"
 }
