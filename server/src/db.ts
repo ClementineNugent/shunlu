@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const DATA_DIR = path.resolve(import.meta.dirname, '../data');
-fs.mkdirSync(DATA_DIR, { recursive: true });
+const inMemory = process.env.SHUNLU_TEST_IN_MEMORY === '1';
+if (!inMemory) fs.mkdirSync(DATA_DIR, { recursive: true });
 
-export const db = new Database(path.join(DATA_DIR, 'shunlu.db'));
+export const db = new Database(inMemory ? ':memory:' : path.join(DATA_DIR, 'shunlu.db'));
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 db.pragma('busy_timeout = 5000');

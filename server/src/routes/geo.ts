@@ -49,7 +49,8 @@ geoRoutes.post('/api/route/check', async (c) => {
   const bufferMeters = Math.max(25, Math.min(100, Math.round(Number(body?.bufferMeters) || 55)));
 
   const route = await planWalkingRoute({ lat: fromLat, lng: fromLng }, { lat: toLat, lng: toLng });
-  const candidates = queryRouteCandidates(route.polyline, bufferMeters + 15);
-  const report = analyzeRouteAccessibility(route, candidates, profile, bufferMeters);
+  const nowMs = Date.now();
+  const candidates = queryRouteCandidates(route.polyline, bufferMeters + 15, nowMs);
+  const report = analyzeRouteAccessibility(route, candidates, profile, bufferMeters, nowMs);
   return c.json(report);
 });

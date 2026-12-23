@@ -235,7 +235,7 @@ export function MapLegendAndLocate({
         {Object.entries(STATUS_TEXT).map(([k, t]) => (
           <span key={k} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
             <i className="inline-block h-2 w-2 rounded-full" style={{ background: STATUS_COLOR[k as Issue['status']] }} />
-            {t}
+            {k === 'pending' ? '待反映/受阻' : t}
           </span>
         ))}
       </div>

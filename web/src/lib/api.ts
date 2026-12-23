@@ -1,3 +1,6 @@
+import { isPassabilityFresh, isTrustedPassableForSafety, PASSABILITY_FRESH_MS } from '../../../shared/passability';
+export { isTrustedPassableForSafety, PASSABILITY_FRESH_MS, PASSABILITY_ROUTE_MS } from '../../../shared/passability';
+
 export type IssueStatus = 'pending' | 'reported' | 'processing' | 'fixed';
 export type PassStatus = '' | 'passable' | 'blocked';
 
@@ -10,40 +13,17 @@ export const HANDLER_ROLES = [
 ] as const;
 export type HandlerRole = (typeof HANDLER_ROLES)[number];
 
-export const PASSABILITY_FRESH_MS = 48 * 3600_000;
-export const PASSABILITY_ROUTE_MS = 24 * 3600_000;
-
-/** 结构性物理破损隐患：不得被远程未定位访客的一句「现在可以走了」静默或降级安全告警（与服务端 spatial.ts 保持一致） */
-export const STRUCTURAL_HAZARDS = new Set([
-  '盲道断头或损坏',
-  '缺少坡道或坡道损坏',
-  '坡道过陡',
-  '台阶没有扶手',
-  '无障碍电梯故障',
-]);
-
 export function isPassFresh(passAt?: number | null, windowMs = PASSABILITY_FRESH_MS): boolean {
-  if (!passAt || !Number.isFinite(passAt)) return false;
-  const age = Date.now() - passAt;
-  return age >= -60_000 && age <= windowMs;
+  return isPassabilityFresh(passAt, Date.now(), windowMs);
 }
 
-export function isTrustedPassableForSafety(
-  issue: Pick<Issue, 'passStatus' | 'passAt' | 'passNearby' | 'passIsGuest' | 'severity' | 'category'>,
-  windowMs = PASSABILITY_FRESH_MS,
-): boolean {
-  if (issue.passStatus !== 'passable' || !isPassFresh(issue.passAt, windowMs)) return false;
-  const isRemoteGuest = !!issue.passIsGuest && !issue.passNearby;
-  if (isRemoteGuest && (issue.severity >= 3 || STRUCTURAL_HAZARDS.has(issue.category))) return false;
-  return true;
-}
-
-/** 是否应在列表/卡片上展示实时通行胶囊（未整改点位展示全部新鲜信号；已整改点位仅展示复发挡道告警） */
+/** 是否应在列表/卡片上展示实时通行胶囊（仅展示可信的可通行反馈；已整改点位仅展示复发挡道告警） */
 export function shouldShowPassPill(
-  issue: Pick<Issue, 'status' | 'passStatus' | 'passAt'>,
+  issue: Pick<Issue, 'status' | 'passStatus' | 'passAt' | 'passNearby' | 'passIsGuest' | 'category' | 'severity'>,
   windowMs = PASSABILITY_FRESH_MS,
 ): boolean {
-  return !!issue.passStatus && isPassFresh(issue.passAt, windowMs) && (issue.status !== 'fixed' || issue.passStatus === 'blocked');
+  if (issue.passStatus === 'blocked') return isPassFresh(issue.passAt, windowMs);
+  return issue.status !== 'fixed' && isTrustedPassableForSafety(issue, windowMs);
 }
 
 export type Issue = {
@@ -98,6 +78,7 @@ export type ActionableResponse = {
   counts: { pending: number; reported: number; processing: number; fixed: number; needConfirm: number };
   needConfirm: ActionableIssue[];
   items: ActionableIssue[];
+  nextOffset?: number | null;
 };
 
 export type NearbyIssue = Issue & {

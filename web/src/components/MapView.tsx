@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import { STATUS_COLOR, type Issue } from '../lib/api';
+import { isPassFresh, STATUS_COLOR, type Issue } from '../lib/api';
 import type { RouteObstacle } from '../lib/route';
 import { clusterSvg, meDotSvg, pinSvg, routeEndpointSvg, routeObstacleSvg } from './map/mapMarkers';
 
@@ -35,8 +35,13 @@ export function loadTMap(key: string): Promise<any> {
   return loader;
 }
 
+// 标记颜色表达当前通行提醒，工单状态仍由详情和时间线单独呈现。
+function markerStatus(item: Issue): Issue['status'] {
+  return item.passStatus === 'blocked' && isPassFresh(item.passAt) ? 'pending' : item.status;
+}
+
 function clusterPriorityStatus(items: Issue[]): Issue['status'] {
-  if (items.some((i) => i.status === 'pending')) return 'pending';
+  if (items.some((i) => markerStatus(i) === 'pending')) return 'pending';
   if (items.some((i) => i.status === 'reported')) return 'reported';
   if (items.some((i) => i.status === 'processing')) return 'processing';
   return 'fixed';
@@ -117,7 +122,7 @@ function MapViewInner({
         const item = items[0];
         singleGeoms.push({
           id: item.id,
-          styleId: item.status,
+          styleId: markerStatus(item),
           position: new TMap.LatLng(item.lat, item.lng),
         });
         return;
@@ -221,7 +226,7 @@ function MapViewInner({
     }
 
     markersRef.current.setGeometries(
-      filteredList.map((i) => ({ id: i.id, styleId: i.status, position: new window.TMap.LatLng(i.lat, i.lng) })),
+      filteredList.map((i) => ({ id: i.id, styleId: markerStatus(i), position: new window.TMap.LatLng(i.lat, i.lng) })),
     );
   }
 

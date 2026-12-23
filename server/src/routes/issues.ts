@@ -41,7 +41,12 @@ issueRoutes.get('/api/issues/actionable', (c) => {
   const lng = rawLng !== undefined && rawLng !== '' ? Number(rawLng) : null;
   const validPos = lat !== null && lng !== null && isValidLatLng(lat, lng);
   const city = c.req.query('city') || undefined;
-  const status = (c.req.query('status') || '') as '' | 'pending' | 'reported' | 'processing' | 'fixed' | 'need_confirm';
+  const status = c.req.query('status') || '';
+  if (status !== '' && status !== 'pending' && status !== 'reported' && status !== 'processing' && status !== 'fixed' && status !== 'need_confirm') {
+    return c.json({ error: '处理状态无效' }, 400);
+  }
+  const offset = Number(c.req.query('offset') ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0) return c.json({ error: '分页位置无效' }, 400);
   const limit = Number(c.req.query('limit')) || 40;
   const result = queryActionableIssues({
     lat: validPos ? lat : null,
@@ -49,6 +54,7 @@ issueRoutes.get('/api/issues/actionable', (c) => {
     city,
     status,
     limit,
+    offset,
   });
   return c.json(result);
 });

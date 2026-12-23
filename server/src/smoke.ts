@@ -435,6 +435,23 @@ assert.equal(meB.stats.handled, meB.handledIssues.length, '参与处理计数必
 assert.equal(meB.badges.some((b: any) => b.id === 'handler' && b.got === true), true, '应解锁顺手解困勋章');
 assert.ok(meB.handledIssues.some((x: any) => x.id === hIssue.id), '我的参与处理列表应包含该问题');
 
+// 已整改后收到新的受阻反馈，应先在路线中提示，工单仍需正式重开。
+token = uC.token;
+await ok(`/api/issues/${hIssue.id}/passability`, {
+  method: 'POST', json: { status: 'blocked', lat: ptMid.lat, lng: ptMid.lng },
+});
+const recurrenceRoute = await ok('/api/route/check', {
+  method: 'POST',
+  json: { from: { lat: 39.9300, lng: 116.4200 }, to: { lat: 39.9390, lng: 116.4200 }, profile: 'blind' },
+});
+assert.ok(recurrenceRoute.obstacles.some((o: any) => o.id === hIssue.id && o.status === 'fixed' && o.passStatus === 'blocked'));
+assert.match(recurrenceRoute.speechText, /仍挡道/);
+const firstPage = await ok('/api/issues/actionable?limit=1');
+assert.equal(firstPage.nextOffset, 1);
+const secondPage = await ok('/api/issues/actionable?limit=1&offset=1');
+assert.notEqual(firstPage.items[0].id, secondPage.items[0].id);
+assert.equal((await rawCall('/api/issues/actionable?offset=-1')).status, 400);
+
 // 12.6 访客不能直接重开；非发布者无图重开 AI 核验点位被拦截；附现场照或原发布者可重开
 token = quickGuest.token;
 const guestReopen = await rawCall(`/api/issues/${hIssue.id}/handle`, {

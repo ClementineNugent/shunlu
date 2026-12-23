@@ -1,63 +1,13 @@
-export type LatLng = { lat: number; lng: number };
+import {
+  buildRouteSummary, classifyObstacleForProfile, compareAlongRoute, isFreshRoutePass, isTrustedPassableForRoute,
+  type LatLng, type MobilityProfile, type RouteAccessibilityReport, type RouteCandidateIssue,
+  type RouteObstacle, type WalkingRoute,
+} from '../../../shared/route.js';
 
-export type MobilityProfile = 'all' | 'wheelchair' | 'blind' | 'stroller';
-
-export type WalkingRoute = {
-  distanceMeters: number;
-  durationMinutes: number;
-  polyline: LatLng[];
-  source: 'tencent' | 'osrm' | 'straight';
-  estimated: boolean;
-};
-
-export type RouteCandidateIssue = {
-  id: string;
-  lat: number;
-  lng: number;
-  address: string;
-  city: string;
-  district: string;
-  category: string;
-  severity: number;
-  title: string;
-  description: string;
-  photo: string;
-  status: 'pending' | 'reported' | 'processing' | 'fixed';
-  confirmCount: number;
-  passStatus?: '' | 'passable' | 'blocked';
-  passAt?: number | null;
-  passBy?: string;
-  passNearby?: boolean;
-  passIsGuest?: boolean;
-  handlerName?: string;
-  createdAt: number;
-};
-
-export type RouteObstacle = RouteCandidateIssue & {
-  alongMeters: number;
-  offsetMeters: number;
-  priority: 'critical' | 'normal';
-  focusReason: string;
-  /** 同位置合并后的上报次数（>= 1） */
-  reportCount: number;
-};
-
-export type RouteAccessibilityReport = {
-  profile: MobilityProfile;
-  distanceMeters: number;
-  durationMinutes: number;
-  source: WalkingRoute['source'];
-  estimated: boolean;
-  polyline: LatLng[];
-  rating: 'smooth' | 'caution' | 'warning';
-  summary: string;
-  speechText: string;
-  totalCount: number;
-  /** 合并去重前的原始沿途记录总数 */
-  rawReportCount: number;
-  criticalCount: number;
-  obstacles: RouteObstacle[];
-};
+export { buildRouteSummary, classifyObstacleForProfile, formatMetersZh, normalizeMobilityProfile } from '../../../shared/route.js';
+export type {
+  LatLng, MobilityProfile, RouteAccessibilityReport, RouteCandidateIssue, RouteObstacle, WalkingRoute,
+} from '../../../shared/route.js';
 
 const PI = Math.PI;
 const EARTH_A = 6378245.0;
@@ -114,9 +64,10 @@ export function distanceMeters(a: LatLng, b: LatLng): number {
 
 /** 以某点为圆心的经纬度外包框，用于 SQLite 范围索引预过滤 */
 export function boundingBox(lat: number, lng: number, radiusMeters: number) {
-  const latDelta = radiusMeters / 111_320;
-  const cosLat = Math.max(0.15, Math.cos((lat * PI) / 180));
-  const lngDelta = radiusMeters / (111_320 * cosLat);
+  // 使用与 distanceMeters 一致的地球半径，避免漏掉恰在 50 米以内的点。
+  const latDelta = (radiusMeters / EARTH_R) * (180 / PI);
+  const edgeLat = Math.min(90, Math.abs(lat) + latDelta);
+  const lngDelta = Math.min(180, latDelta / Math.cos((edgeLat * PI) / 180));
   return {
     minLat: lat - latDelta,
     maxLat: lat + latDelta,
@@ -240,179 +191,6 @@ export function projectPointToRoute(point: LatLng, polyline: LatLng[]): { offset
   return { offsetMeters: Math.sqrt(bestDistSq), alongMeters: bestAlong };
 }
 
-type ProfileConfig = {
-  label: string;
-  focusCategories: Set<string>;
-  focusReason: string;
-};
-
-const PROFILE_CONFIG: Record<MobilityProfile, ProfileConfig> = {
-  all: {
-    label: '无障碍',
-    focusCategories: new Set(),
-    focusReason: '高危无障碍路障',
-  },
-  wheelchair: {
-    label: '轮椅通行',
-    focusCategories: new Set([
-      '缺少坡道或坡道损坏',
-      '坡道过陡',
-      '台阶没有扶手',
-      '无障碍电梯故障',
-      '无障碍卫生间问题',
-      '无障碍停车位被占',
-    ]),
-    focusReason: '轮椅重点关注：坡道/台阶或无障碍设施受阻',
-  },
-  blind: {
-    label: '视障通行',
-    focusCategories: new Set(['盲道被占用', '盲道断头或损坏', '台阶没有扶手']),
-    focusReason: '视障重点关注：盲道受阻或无扶手隐患',
-  },
-  stroller: {
-    label: '婴儿车推行',
-    focusCategories: new Set([
-      '缺少坡道或坡道损坏',
-      '坡道过陡',
-      '台阶没有扶手',
-      '无障碍电梯故障',
-      '盲道被占用',
-    ]),
-    focusReason: '婴儿车重点关注：坡道台阶或通道占压',
-  },
-};
-
-export function normalizeMobilityProfile(raw: unknown): MobilityProfile {
-  if (raw === 'wheelchair' || raw === 'blind' || raw === 'stroller') return raw;
-  return 'all';
-}
-
-export function classifyObstacleForProfile(
-  issue: Pick<RouteCandidateIssue, 'category' | 'severity'>,
-  profile: MobilityProfile,
-): { priority: 'critical' | 'normal'; focusReason: string } {
-  const cfg = PROFILE_CONFIG[profile];
-  if (profile === 'all') {
-    return issue.severity >= 3
-      ? { priority: 'critical', focusReason: '高危安全隐患，建议绕行' }
-      : { priority: 'normal', focusReason: '沿途未整改路障' };
-  }
-  if (cfg.focusCategories.has(issue.category)) {
-    return { priority: 'critical', focusReason: cfg.focusReason };
-  }
-  return { priority: 'normal', focusReason: '沿途其他未整改路障' };
-}
-
-export function formatMetersZh(meters: number): string {
-  const m = Math.max(0, Math.round(meters));
-  if (m < 1000) return `${Math.max(10, Math.round(m / 10) * 10)} 米`;
-  return `${(m / 1000).toFixed(1)} 公里`;
-}
-
-const ROUTE_PASS_FRESH_MS = 24 * 3600_000;
-/** 结构性物理破损隐患：不得被远程未定位访客的一句「现在可以走了」降级红色安全告警 */
-const STRUCTURAL_HAZARDS = new Set([
-  '盲道断头或损坏',
-  '缺少坡道或坡道损坏',
-  '坡道过陡',
-  '台阶没有扶手',
-  '无障碍电梯故障',
-]);
-
-function isFreshRoutePass(o: RouteObstacle, nowMs: number): boolean {
-  if (!o.passStatus || !o.passAt) return false;
-  const age = nowMs - o.passAt;
-  return age >= -60_000 && age <= ROUTE_PASS_FRESH_MS;
-}
-
-/** 仅当「现在可以走了」具有足够可信度时才允许软化路线高危预警（远程访客不得静默高危或结构性破损） */
-function isTrustedPassableForRoute(o: RouteObstacle, nowMs: number): boolean {
-  if (!isFreshRoutePass(o, nowMs) || o.passStatus !== 'passable') return false;
-  const isRemoteGuest = !!o.passIsGuest && !o.passNearby;
-  if (isRemoteGuest && (o.severity >= 3 || STRUCTURAL_HAZARDS.has(o.category))) return false;
-  return true;
-}
-
-function formatPassAgeZh(ts: number, nowMs: number): string {
-  const mins = Math.max(0, Math.floor((nowMs - ts) / 60_000));
-  if (mins < 5) return '刚刚';
-  if (mins < 60) return `${mins} 分钟前`;
-  const hrs = Math.floor(mins / 60);
-  return `${hrs} 小时前`;
-}
-
-export function buildRouteSummary(
-  distanceMetersValue: number,
-  durationMinutes: number,
-  obstacles: RouteObstacle[],
-  profile: MobilityProfile,
-  nowMs = Date.now(),
-): { rating: 'smooth' | 'caution' | 'warning'; summary: string; speechText: string; criticalCount: number } {
-  const distText = formatMetersZh(distanceMetersValue);
-  const totalCount = obstacles.length;
-  const critical = obstacles.filter((o) => o.priority === 'critical');
-  const criticalCount = critical.length;
-
-  if (totalCount === 0) {
-    const summary = `全程 ${distText}（约步行 ${durationMinutes} 分钟），沿途暂未发现未整改路障，可以顺路出行。`;
-    return {
-      rating: 'smooth',
-      summary,
-      speechText: `${summary}祝你一路顺行。`,
-      criticalCount: 0,
-    };
-  }
-
-  const freshPassable = obstacles.filter((o) => isTrustedPassableForRoute(o, nowMs));
-  const allFreshPassable = freshPassable.length === totalCount;
-  const activeCritical = critical.filter((o) => !isTrustedPassableForRoute(o, nowMs));
-  const activeObstacles = obstacles.filter((o) => !isTrustedPassableForRoute(o, nowMs));
-  const lead = activeCritical[0] || activeObstacles[0] || critical[0] || obstacles[0];
-  const leadAt = formatMetersZh(lead.alongMeters);
-  const profileLabel = PROFILE_CONFIG[profile].label;
-  const focusClause =
-    profile !== 'all' && criticalCount > 0 ? `（含 ${criticalCount} 处重点影响${profileLabel}）` : '';
-
-  const passNoteFor = (o: RouteObstacle) => {
-    if (!isFreshRoutePass(o, nowMs) || !o.passAt) return '';
-    if (o.passStatus === 'passable' && !isTrustedPassableForRoute(o, nowMs)) return '';
-    const who = o.passNearby ? '附近路人' : '路人';
-    const age = formatPassAgeZh(o.passAt, nowMs);
-    return o.passStatus === 'passable'
-      ? `，${age}${who}确认现在可以走了`
-      : `，${age}${who}确认目前仍挡道`;
-  };
-
-  let summary: string;
-  if (allFreshPassable) {
-    const newest = Math.max(...freshPassable.map((o) => o.passAt || 0));
-    summary = `全程 ${distText}，沿途有 ${totalCount} 处未整改路障，但${formatPassAgeZh(newest, nowMs)}已有路人确认现在可以走了，通行时仍请留意。`;
-  } else {
-    const passHint = freshPassable.length > 0 ? `（其中 ${freshPassable.length} 处近期有路人确认现在可以走了）` : '';
-    summary = `全程 ${distText}，沿途有 ${totalCount} 处未整改路障${focusClause}${passHint}，${leadAt}处${lead.title}，建议提前绕行。`;
-  }
-
-  const orderedForSpeech =
-    activeCritical.length > 0
-      ? [...activeCritical, ...critical.filter((o) => !activeCritical.includes(o))]
-      : critical.length > 0
-        ? critical
-        : activeObstacles.length > 0
-          ? activeObstacles
-          : obstacles;
-  const highlights = orderedForSpeech
-    .slice(0, 3)
-    .map((o) => `${formatMetersZh(o.alongMeters)}处，${o.title}（${o.category}${passNoteFor(o)}）`)
-    .join('；');
-  const speechEnding = allFreshPassable ? '近期路人反馈可以通行，但仍请小心留意。' : '建议提前规划绕行。';
-  const speechText = `顺路出行提醒：全程 ${distText}，预计步行 ${durationMinutes} 分钟，沿途共有 ${totalCount} 处未整改路障${focusClause}。请注意：${highlights}。${speechEnding}`;
-
-  const hasSevereActive = obstacles.some((o) => o.severity >= 3 && !isTrustedPassableForRoute(o, nowMs));
-  const hasCriticalActive = critical.some((o) => !isTrustedPassableForRoute(o, nowMs));
-  const rating: 'caution' | 'warning' = !allFreshPassable && (hasCriticalActive || hasSevereActive) ? 'warning' : 'caution';
-  return { rating, summary, speechText, criticalCount };
-}
-
 /**
  * 将沿途同一位置且同类型的重复上报聚合成单条代表点位（保留最严重/最新记录并汇总上报次数），
  * 不同类型的独立隐患绝不互相吞并，实时通行状态按保守原则聚合（任一仍挡道则报挡道，全部近期确认可通行才报可通行）。
@@ -426,6 +204,8 @@ export function mergeDuplicateRouteObstacles(raw: RouteObstacle[], nowMs = Date.
     for (const g of groups) {
       const rep = g[0];
       if (item.category !== rep.category) continue;
+      // 复发提醒到期后会移出路线，不能连带移除同处未结案的独立记录。
+      if ((item.status === 'fixed') !== (rep.status === 'fixed')) continue;
       const d = distanceMeters(item, rep);
       // 60m 内同类型路障归为同一处重复上报；不同类型绝不合并，避免把「单车已移走」误盖到「盲道砖破损」上
       if (d <= 60) {
@@ -447,7 +227,7 @@ export function mergeDuplicateRouteObstacles(raw: RouteObstacle[], nowMs = Date.
           b.createdAt - a.createdAt,
       );
       const best = sorted[0];
-      const earliestAlong = Math.min(...g.map((x) => x.alongMeters));
+      const earliestAlong = g.reduce((min, x) => Math.min(min, x.alongMeters), Infinity);
       const totalConfirm = g.reduce((acc, x) => acc + (x.confirmCount || 0), 0);
 
       // 安全保守原则聚合实时通行信号：
@@ -458,10 +238,11 @@ export function mergeDuplicateRouteObstacles(raw: RouteObstacle[], nowMs = Date.
         .filter((x) => isFreshRoutePass(x, nowMs) && x.passStatus === 'blocked')
         .sort((a, b) => (b.passAt || 0) - (a.passAt || 0))[0];
       const allFreshPassable = g.every((x) => isTrustedPassableForRoute(x, nowMs));
-      const freshestPassable = allFreshPassable
-        ? [...g].sort((a, b) => (b.passAt || 0) - (a.passAt || 0))[0]
+      // 整组可通行只在最早一条确认仍有效时成立。
+      const earliestPassable = allFreshPassable
+        ? g.reduce((a, b) => (a.passAt || 0) <= (b.passAt || 0) ? a : b)
         : undefined;
-      const pickedPass = freshBlocked || freshestPassable;
+      const pickedPass = freshBlocked || earliestPassable;
 
       return {
         ...best,
@@ -475,19 +256,20 @@ export function mergeDuplicateRouteObstacles(raw: RouteObstacle[], nowMs = Date.
         passIsGuest: pickedPass?.passIsGuest ?? false,
       };
     })
-    .sort((a, b) => a.alongMeters - b.alongMeters || (a.priority === 'critical' ? -1 : 1));
+    .sort(compareAlongRoute);
 }
 
-/** 端到端分析一条步行路线沿途所有未整改路障，合并同位置重复上报，按行走顺序排序并生成播报文案 */
+/** 端到端分析沿途未整改路障及近期再次受阻的已整改点位，合并同位置重复上报，按行走顺序排序并生成播报文案 */
 export function analyzeRouteAccessibility(
   route: WalkingRoute,
   candidates: RouteCandidateIssue[],
   profile: MobilityProfile = 'all',
   bufferMeters = 50,
+  nowMs = Date.now(),
 ): RouteAccessibilityReport {
   const rawObstacles: RouteObstacle[] = [];
   for (const item of candidates) {
-    if (item.status === 'fixed') continue;
+    if (item.status === 'fixed' && !(item.passStatus === 'blocked' && isFreshRoutePass(item, nowMs))) continue;
     const { offsetMeters, alongMeters } = projectPointToRoute(item, route.polyline);
     if (offsetMeters <= bufferMeters) {
       const { priority, focusReason } = classifyObstacleForProfile(item, profile);
@@ -502,20 +284,24 @@ export function analyzeRouteAccessibility(
     }
   }
 
-  rawObstacles.sort((a, b) => a.alongMeters - b.alongMeters || (a.priority === 'critical' ? -1 : 1));
-  const obstacles = mergeDuplicateRouteObstacles(rawObstacles);
+  rawObstacles.sort(compareAlongRoute);
+  const obstacles = mergeDuplicateRouteObstacles(rawObstacles, nowMs);
 
+  const distance = Math.round(route.distanceMeters);
+  const duration = Math.max(1, Math.round(route.durationMinutes));
   const { rating, summary, speechText, criticalCount } = buildRouteSummary(
-    route.distanceMeters,
-    route.durationMinutes,
+    distance,
+    duration,
     obstacles,
     profile,
+    nowMs,
+    route.estimated,
   );
 
   return {
     profile,
-    distanceMeters: Math.round(route.distanceMeters),
-    durationMinutes: Math.max(1, Math.round(route.durationMinutes)),
+    distanceMeters: distance,
+    durationMinutes: duration,
     source: route.source,
     estimated: route.estimated,
     polyline: route.polyline,
