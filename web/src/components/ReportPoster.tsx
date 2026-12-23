@@ -1,9 +1,10 @@
 import { Download, Share2, X } from 'lucide-react';
 import QRCode from 'qrcode';
-import { useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { getShareMode, saveImageToGallery, shareImage } from '../lib/share';
 import { useApp } from '../lib/store';
+import { useModalDismiss } from '../lib/useModalDismiss';
 
 type Props = {
   title: string;
@@ -24,6 +25,9 @@ export default function ReportPoster({ title, reportUrl, score, grade, gradeColo
   const { toast } = useApp();
   const mode = useMemo(getShareMode, []);
   const [sharing, setSharing] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useModalDismiss(true, onClose, { containerRef: dialogRef });
 
   const doShare = async (e: MouseEvent) => {
     e.stopPropagation();
@@ -53,23 +57,12 @@ export default function ReportPoster({ title, reportUrl, score, grade, gradeColo
   };
 
   useEffect(() => {
-    const onBack = (e: Event) => {
-      e.preventDefault();
-      onClose();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('shunlu:back', onBack);
-    window.addEventListener('keydown', onKey);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
-      window.removeEventListener('shunlu:back', onBack);
-      window.removeEventListener('keydown', onKey);
       document.body.style.overflow = prevOverflow;
     };
-  }, [onClose]);
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -260,10 +253,12 @@ export default function ReportPoster({ title, reportUrl, score, grade, gradeColo
   // 通过 Portal 挂到 body，避免被带 transform 的页面容器裁切
   return createPortal(
     <div
-      className="fixed inset-0 z-[1000] flex flex-col overflow-y-auto overscroll-contain bg-slate-950/80 px-5 backdrop-blur-xs"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-[1000] flex flex-col overflow-y-auto overscroll-contain bg-slate-950/80 px-5 backdrop-blur-xs outline-none"
       style={{ paddingTop: 'calc(var(--sat, 0px) + 60px)', paddingBottom: 'calc(var(--sab, 0px) + 24px)' }}
       role="dialog"
-      aria-modal
+      aria-modal="true"
       aria-label="报告分享长图"
       onClick={onClose}
     >

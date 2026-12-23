@@ -37,9 +37,10 @@ export default function AdminHandleModal({ issue, defaultActorName, onClose, onS
   const [photoPreview, setPhotoPreview] = useState('');
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(true);
 
-  useModalDismiss(true, onClose);
+  useModalDismiss(true, onClose, { containerRef: dialogRef });
 
   useEffect(() => {
     mountedRef.current = true;
@@ -76,10 +77,12 @@ export default function AdminHandleModal({ issue, defaultActorName, onClose, onS
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label="受理与处置问题"
-      className="fixed inset-0 z-50 grid place-items-center bg-slate-950/45 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 grid place-items-center bg-slate-950/45 p-4 backdrop-blur-xs outline-none"
       onClick={onClose}
     >
       <form

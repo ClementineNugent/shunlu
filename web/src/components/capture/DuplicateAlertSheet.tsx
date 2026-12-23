@@ -1,4 +1,5 @@
 import { AlertCircle, Check, ExternalLink, Loader2, MapPin, ThumbsUp, Users, X } from 'lucide-react';
+import { useRef } from 'react';
 import { assetUrl, timeAgo, type NearbyIssue } from '../../lib/api';
 import { useModalDismiss } from '../../lib/useModalDismiss';
 import { StatusBadge } from '../IssueCard';
@@ -13,13 +14,16 @@ type Props = {
 
 /** 50 米内同位置防重复弹窗：一键转为「我也遇到」帮已有路障顶上去，避免重复扎堆 */
 export default function DuplicateAlertSheet({ items, confirmingId, onConfirmExisting, onContinueNew, onClose }: Props) {
-  useModalDismiss(items.length > 0, onClose, { handleBack: false });
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalDismiss(items.length > 0, onClose, { handleBack: false, containerRef: dialogRef });
 
   if (items.length === 0) return null;
 
   return (
     <div
-      className="fixed inset-0 z-[1000] flex items-end justify-center bg-slate-950/50 backdrop-blur-[2px] sm:items-center"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-[1000] flex items-end justify-center bg-slate-950/50 backdrop-blur-[2px] outline-none sm:items-center"
       onClick={onClose}
       role="dialog"
       aria-modal="true"

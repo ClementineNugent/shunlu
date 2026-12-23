@@ -1,5 +1,5 @@
 import { Compass, Lock, ShieldCheck, Sparkles, User, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useApp, type AuthModalMode } from '../lib/store';
 import { useModalDismiss } from '../lib/useModalDismiss';
 
@@ -11,6 +11,7 @@ export default function Onboarding() {
   const [password, setPassword] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (authModal) {
@@ -19,7 +20,7 @@ export default function Onboarding() {
     }
   }, [authModal]);
 
-  useModalDismiss(!!authModal, closeAuth);
+  useModalDismiss(!!authModal, closeAuth, { containerRef: dialogRef });
 
   if (!authModal) return null;
 
@@ -65,9 +66,11 @@ export default function Onboarding() {
 
   return (
     <div
-      className="fixed inset-0 z-[1000] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-[1000] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] outline-none sm:items-center"
       role="dialog"
-      aria-modal
+      aria-modal="true"
       aria-labelledby="auth-title"
       onClick={closeAuth}
     >

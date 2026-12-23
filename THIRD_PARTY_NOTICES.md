@@ -66,7 +66,7 @@
 | Vite / TypeScript / Tailwind CSS | MIT / Apache-2.0 | 构建工具与样式体系 |
 | Lucide React | ISC | 界面矢量图标 |
 | qrcode | MIT | 官网与分享海报二维码生成 |
-| Capacitor（Core / Android / App / Filesystem / Share） | MIT | Android 原生容器与相册/系统分享能力 |
+| Capacitor（Core / Android / App / Filesystem / Share）与 `@capacitor-community/text-to-speech` | MIT | Android 原生容器、相册/系统分享与原生语音播报能力 |
 | Hono / `@hono/node-server` | MIT | 后端轻量 Web 框架 |
 | better-sqlite3 | MIT | 嵌入式 SQLite 数据库驱动 |
 | sharp | Apache-2.0 | 服务端图像归一化、EXIF 擦除与马赛克打码 |

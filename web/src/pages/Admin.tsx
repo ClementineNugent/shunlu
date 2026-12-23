@@ -242,9 +242,15 @@ export default function Admin() {
                 {filteredList.map((i) => (
                   <tr key={i.id} className={`border-b border-slate-100 align-top last:border-b-0 ${i.hidden ? 'opacity-45' : ''}`}>
                     <td className="py-3 pr-3">
-                      <a href={assetUrl(i.photo)} target="_blank" rel="noreferrer" aria-label={`查看「${i.title}」原图`}>
-                        <img src={assetUrl(i.photo)} alt={i.title} className="h-14 w-14 rounded-lg bg-slate-100 object-cover" />
-                      </a>
+                      {i.hidden ? (
+                        <div className="grid h-14 w-14 place-items-center rounded-lg bg-slate-100 text-[11px] font-medium text-slate-400">
+                          已下架
+                        </div>
+                      ) : (
+                        <a href={assetUrl(i.photo)} target="_blank" rel="noreferrer" aria-label={`查看「${i.title}」原图`}>
+                          <img src={assetUrl(i.photo)} alt={i.title} className="h-14 w-14 rounded-lg bg-slate-100 object-cover" />
+                        </a>
+                      )}
                     </td>
                     <td className="max-w-xs py-3 pr-3">
                       <div className="flex flex-wrap items-center gap-1.5">

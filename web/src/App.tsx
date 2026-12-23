@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import BottomNav from './components/BottomNav';
+import ErrorBoundary, { tryAutoReloadOnChunkError } from './components/ErrorBoundary';
 import Onboarding from './components/Onboarding';
 import Splash from './components/Splash';
 import UpdateBanner from './components/UpdateBanner';
@@ -76,37 +77,50 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const onPreloadError = (e: Event) => {
+      e.preventDefault();
+      tryAutoReloadOnChunkError();
+    };
+    window.addEventListener('vite:preloadError', onPreloadError);
+    return () => window.removeEventListener('vite:preloadError', onPreloadError);
+  }, []);
+
   const isCapture = loc.pathname.startsWith('/capture');
   const isAppHome = loc.pathname === appHomePath();
 
   if (isSite) {
     return (
-      <Suspense fallback={PageFallback}>
-        <Landing />
-      </Suspense>
+      <ErrorBoundary homePath="/">
+        <Suspense fallback={PageFallback}>
+          <Landing />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
   return (
     <div className={isFullPage ? (isAdmin ? 'safe-top min-h-full bg-surface' : 'min-h-full bg-surface') : 'mx-auto flex h-full max-w-md flex-col bg-surface shadow-xl'}>
       <main key={loc.pathname} className={`${isFullPage ? '' : 'relative flex-1 overflow-y-auto'} ${isCapture ? 'capture-enter' : !isFullPage && !isAppHome ? 'page-enter' : ''}`}>
-        <Suspense fallback={PageFallback}>
-          <Routes>
-            <Route path="/" element={appHost ? <Home /> : <Landing />} />
-            <Route path="/index.html" element={appHost ? <Home /> : <Landing />} />
-            <Route path="/app" element={<Home />} />
-            <Route path="/site" element={<Landing />} />
-            <Route path="/download" element={<Landing />} />
-            <Route path="/capture" element={<Capture />} />
-            <Route path="/issue/:id" element={<IssuePage />} />
-            <Route path="/me" element={<Me />} />
-            <Route path="/rank" element={<Rank />} />
-            <Route path="/report" element={<Report />} />
-            <Route path="/tasks" element={<Tasks />} />
-            <Route path="/admin" element={<Admin />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Suspense>
+        <ErrorBoundary homePath={appHomePath()}>
+          <Suspense fallback={PageFallback}>
+            <Routes>
+              <Route path="/" element={appHost ? <Home /> : <Landing />} />
+              <Route path="/index.html" element={appHost ? <Home /> : <Landing />} />
+              <Route path="/app" element={<Home />} />
+              <Route path="/site" element={<Landing />} />
+              <Route path="/download" element={<Landing />} />
+              <Route path="/capture" element={<Capture />} />
+              <Route path="/issue/:id" element={<IssuePage />} />
+              <Route path="/me" element={<Me />} />
+              <Route path="/rank" element={<Rank />} />
+              <Route path="/report" element={<Report />} />
+              <Route path="/tasks" element={<Tasks />} />
+              <Route path="/admin" element={<Admin />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
+        </ErrorBoundary>
       </main>
       {showNav && <BottomNav />}
       {!isFullPage && <UpdateBanner />}

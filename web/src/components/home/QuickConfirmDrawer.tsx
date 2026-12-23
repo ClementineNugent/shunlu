@@ -15,9 +15,10 @@ type Props = {
 
 export default function QuickConfirmDrawer({ items, counts, onQuickPassability, onClose }: Props) {
   const [busyKey, setBusyKey] = useState('');
+  const dialogRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
 
-  useModalDismiss(true, onClose, { handleBack: false });
+  useModalDismiss(true, onClose, { handleBack: false, containerRef: dialogRef });
 
   useEffect(() => {
     closeBtnRef.current?.focus();
@@ -35,7 +36,9 @@ export default function QuickConfirmDrawer({ items, counts, onQuickPassability, 
 
   return (
     <div
-      className="sheet-up absolute inset-x-3 bottom-8 z-20 overflow-hidden rounded-[22px] bg-white shadow-[0_14px_38px_rgba(15,23,42,0.2)] ring-1 ring-slate-900/6"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="sheet-up absolute inset-x-3 bottom-8 z-20 overflow-hidden rounded-[22px] bg-white shadow-[0_14px_38px_rgba(15,23,42,0.2)] ring-1 ring-slate-900/6 outline-none"
       role="dialog"
       aria-modal="true"
       aria-label="附近待顺手确认与问题处理"
