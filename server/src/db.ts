@@ -217,8 +217,10 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_issues_handler ON issues(handler_user_id);
   CREATE INDEX IF NOT EXISTS idx_issues_pass_user ON issues(pass_user_id);
   CREATE INDEX IF NOT EXISTS idx_issues_hidden_city_status ON issues(hidden, city, status);
+  CREATE INDEX IF NOT EXISTS idx_issues_photo ON issues(photo);
   CREATE INDEX IF NOT EXISTS idx_updates_issue_type_created ON updates(issue_id, type, created_at);
   CREATE INDEX IF NOT EXISTS idx_updates_type_user_issue ON updates(type, user_id, issue_id);
+  CREATE INDEX IF NOT EXISTS idx_updates_photo ON updates(photo);
 `);
 
 // 回填历史数据中的首次反映时间与整改完成时间：

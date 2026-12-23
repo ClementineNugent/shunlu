@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { compress } from 'hono/compress';
+import { HTTPException } from 'hono/http-exception';
 import { serveStatic } from '@hono/node-server/serve-static';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,6 +9,7 @@ import { db } from './db.js';
 import { pruneGeoCaches } from './geo.js';
 import { UPLOAD_DIR } from './image.js';
 import { now, pruneRateLimitBuckets } from './lib/http.js';
+import { isAdmin } from './lib/session.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
 import { draftRoutes } from './routes/drafts.js';
@@ -16,8 +18,46 @@ import { issueActionRoutes } from './routes/issueActions.js';
 import { issueRoutes } from './routes/issues.js';
 import { reportRoutes } from './routes/report.js';
 
-export function createApp(): Hono {
+const HASHED_ASSET_RE = /^\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.(js|css|woff2?|png|jpe?g|svg|webp)$/i;
+const issuePhotoHiddenStmt = db.prepare('SELECT hidden FROM issues WHERE photo = ? LIMIT 1');
+const updatePhotoHiddenStmt = db.prepare(
+  'SELECT i.hidden FROM updates up JOIN issues i ON i.id = up.issue_id WHERE up.photo = ? LIMIT 1',
+);
+
+function decodeUploadRelativePath(reqPath: string): string | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(reqPath);
+  } catch {
+    return null;
+  }
+  const normalized = path.posix.normalize(decoded);
+  if (!normalized.startsWith('/uploads/')) return null;
+  const rel = normalized.slice('/uploads/'.length);
+  if (!rel || rel.startsWith('..') || rel.includes('\0')) return null;
+  return rel;
+}
+
+export function createApp(opts: { webDistDir?: string } = {}): Hono {
   const app = new Hono();
+
+  // 全局异常兜底：统一返回 JSON 格式错误，避免未捕获异常泄露纯文本或内部堆栈
+  app.onError((err, c) => {
+    if (err instanceof HTTPException) {
+      return c.json({ error: err.message || '请求无效' }, err.status);
+    }
+    console.error('[server] unhandled error:', c.req.method, c.req.path, err);
+    return c.json({ error: '服务暂时异常，请稍后重试' }, 500);
+  });
+
+  // 基础安全响应头（兼容腾讯地图外链脚本与首页按需加载脚本）
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('x-content-type-options', 'nosniff');
+    c.header('x-frame-options', 'SAMEORIGIN');
+    c.header('referrer-policy', 'strict-origin-when-cross-origin');
+    c.header('permissions-policy', 'geolocation=(self), camera=(self), microphone=()');
+  });
 
   // 限制 API 单次请求体体积（最大 16MB），防止超大 multipart 恶意撑爆内存
   app.use(
@@ -39,24 +79,59 @@ export function createApp(): Hono {
   app.route('/', issueActionRoutes);
   app.route('/', adminRoutes);
 
-  // 静态文件（禁止直接访问私有 drafts 目录；已发布图片和带内容哈希的构建产物启用长期强缓存）
-  app.use('/uploads/drafts/*', async (c) => c.json({ error: '禁止直接访问草稿图片' }, 403));
+  // 未匹配的 /api/* 直接返回 404 JSON，不落入前端 SPA 首页回退
+  app.all('/api/*', (c) => {
+    c.header('cache-control', 'no-store');
+    return c.json({ error: '接口不存在' }, 404);
+  });
+
+  // 静态上传图片：禁止直接访问 drafts 目录与已下架问题的关联图片，缺失文件直接返回 404（不回退 HTML）
   app.use('/uploads/*', async (c, next) => {
+    const rel = decodeUploadRelativePath(c.req.path);
+    if (!rel || rel === 'drafts' || rel.startsWith('drafts/')) {
+      c.header('cache-control', 'no-store');
+      return c.json({ error: '禁止直接访问草稿图片' }, 403);
+    }
+    let hiddenRecord = false;
+    if (rel.startsWith('issues/')) {
+      const row = issuePhotoHiddenStmt.get(rel) as { hidden: number } | undefined;
+      hiddenRecord = row?.hidden === 1;
+    } else if (rel.startsWith('updates/')) {
+      const row = updatePhotoHiddenStmt.get(rel) as { hidden: number } | undefined;
+      hiddenRecord = row?.hidden === 1;
+    }
+    if (hiddenRecord && !isAdmin(c)) {
+      c.header('cache-control', 'no-store');
+      return c.json({ error: '文件不存在' }, 404);
+    }
     await next();
     if (c.res.status === 200) {
-      c.header('cache-control', 'public, max-age=31536000, immutable');
+      c.header('cache-control', hiddenRecord ? 'private, no-store' : 'public, max-age=3600');
     }
   });
   app.use('/uploads/*', serveStatic({ root: path.relative(process.cwd(), path.resolve(UPLOAD_DIR, '..')) || '.' }));
+  app.all('/uploads/*', (c) => {
+    c.header('cache-control', 'no-store');
+    return c.json({ error: '文件不存在' }, 404);
+  });
 
-  const WEB_DIST = path.resolve(import.meta.dirname, '../../web/dist');
+  const WEB_DIST = opts.webDistDir ? path.resolve(opts.webDistDir) : path.resolve(import.meta.dirname, '../../web/dist');
   if (fs.existsSync(WEB_DIST)) {
     const root = path.relative(process.cwd(), WEB_DIST);
+    // 仅对带 Vite 内容哈希的构建产物启用一年 immutable 强缓存；无哈希公共资源禁用强缓存；缺失资源直接返回 404
     app.use('/assets/*', async (c, next) => {
       await next();
       if (c.res.status === 200) {
-        c.header('cache-control', 'public, max-age=31536000, immutable');
+        c.header(
+          'cache-control',
+          HASHED_ASSET_RE.test(c.req.path) ? 'public, max-age=31536000, immutable' : 'no-cache',
+        );
       }
+    });
+    app.use('/assets/*', serveStatic({ root }));
+    app.all('/assets/*', (c) => {
+      c.header('cache-control', 'no-store');
+      return c.text('Not Found', 404);
     });
     // HTML 入口禁用强缓存，确保 WebView / 浏览器在每次发布后立刻热更新到最新构建
     app.use('/*', async (c, next) => {

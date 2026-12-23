@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { compareBeforeAfterImage, moderateRecheckImage } from '../ai.js';
+import { AiUnavailableError, compareBeforeAfterImage, moderateRecheckImage } from '../ai.js';
 import type { IssueRow } from '../db.js';
 import { loadImageAsAiCanvas, mapBoxToImage, normalize, pixelate, saveImage, toAiCanvas, UPLOAD_DIR } from '../image.js';
 import type { AiCompareResult } from './recheck.js';
@@ -35,9 +35,16 @@ export async function runTxWithPhotoCleanup<T extends { ok: boolean }>(
 /** 规范化、隐私打码并保存现场进展/复查照片（用于 recheck / handle / admin 处置） */
 export async function moderateAndBlurUpdatePhoto(
   raw: Buffer,
-  opts: { enforceAccept?: boolean; rejectFallback?: string } = {},
-): Promise<{ ok: true; photo: string; privacyBoxes: AiCompareResult['privacyBoxes'] } | { ok: false; status: 400; error: string }> {
-  const { enforceAccept = true, rejectFallback = '请上传真实的现场环境照片' } = opts;
+  opts: {
+    enforceAccept?: boolean;
+    rejectFallback?: string;
+    moderateFn?: typeof moderateRecheckImage;
+  } = {},
+): Promise<
+  | { ok: true; photo: string; privacyBoxes: AiCompareResult['privacyBoxes'] }
+  | { ok: false; status: 400 | 503; error: string }
+> {
+  const { enforceAccept = true, rejectFallback = '请上传真实的现场环境照片', moderateFn = moderateRecheckImage } = opts;
   let img: Awaited<ReturnType<typeof normalize>>;
   let canvas: Awaited<ReturnType<typeof toAiCanvas>>;
   try {
@@ -46,7 +53,13 @@ export async function moderateAndBlurUpdatePhoto(
   } catch {
     return { ok: false, status: 400, error: '图片格式无效或已损坏，请重新选择照片' };
   }
-  const mod = await moderateRecheckImage(canvas.canvas);
+  let mod: Awaited<ReturnType<typeof moderateRecheckImage>>;
+  try {
+    mod = await moderateFn(canvas.canvas);
+  } catch (e) {
+    const msg = e instanceof AiUnavailableError ? e.message : 'AI 审核与隐私打码服务暂时繁忙，请稍后重试';
+    return { ok: false, status: 503, error: msg };
+  }
   if (enforceAccept && !mod.accept) {
     return { ok: false, status: 400, error: mod.reason || rejectFallback };
   }
@@ -62,10 +75,12 @@ export async function moderateAndBlurUpdatePhoto(
 export async function prepareCompareUpdatePhoto(
   raw: Buffer,
   issue: Pick<IssueRow, 'photo' | 'category' | 'title' | 'description'>,
+  opts: { compareFn?: typeof compareBeforeAfterImage } = {},
 ): Promise<
   | { ok: true; aiCompare: AiCompareResult; saveBlurred: () => Promise<string> }
-  | { ok: false; status: 400; error: string }
+  | { ok: false; status: 400 | 503; error: string }
 > {
+  const { compareFn = compareBeforeAfterImage } = opts;
   let img: Awaited<ReturnType<typeof normalize>>;
   let canvas: Awaited<ReturnType<typeof toAiCanvas>>;
   try {
@@ -75,11 +90,17 @@ export async function prepareCompareUpdatePhoto(
     return { ok: false, status: 400, error: '图片格式无效或已损坏，请重新选择照片' };
   }
   const originalCanvas = await loadImageAsAiCanvas(issue.photo);
-  const aiCompare = await compareBeforeAfterImage(originalCanvas, canvas.canvas, {
-    category: issue.category,
-    title: issue.title,
-    description: issue.description,
-  });
+  let aiCompare: AiCompareResult;
+  try {
+    aiCompare = await compareFn(originalCanvas, canvas.canvas, {
+      category: issue.category,
+      title: issue.title,
+      description: issue.description,
+    });
+  } catch (e) {
+    const msg = e instanceof AiUnavailableError ? e.message : 'AI 前后对比与隐私打码服务暂时繁忙，请稍后重试';
+    return { ok: false, status: 503, error: msg };
+  }
 
   return {
     ok: true,

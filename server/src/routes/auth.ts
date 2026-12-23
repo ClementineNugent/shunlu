@@ -277,6 +277,12 @@ authRoutes.post('/api/me/password', async (c) => {
   if (user.password_hash && !verifyPassword(oldStr, user.password_hash)) {
     return c.json({ error: '原密码不正确' }, 400);
   }
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(next), user.id);
+  const currentToken = c.req.header('x-user-token') || '';
+  const updatePwd = db.transaction(() => {
+    db.prepare('UPDATE users SET password_hash = ?, token = ? WHERE id = ?').run(hashPassword(next), newToken(), user.id);
+    // 保留当前设备会话，同时注销该账号在其他设备上的全部旧会话
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?').run(user.id, currentToken);
+  });
+  updatePwd();
   return c.json({ ok: true });
 });

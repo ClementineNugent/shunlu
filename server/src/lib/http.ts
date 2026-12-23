@@ -67,12 +67,20 @@ export function clientIp(c: Context): string {
   return realIp || peerIp || 'local';
 }
 
+const MAX_RATE_LIMIT_BUCKETS = 20_000;
 const buckets = new Map<string, { n: number; reset: number }>();
 
 export function rateLimit(key: string, limit: number, windowMs: number): boolean {
   const t = now();
   const b = buckets.get(key);
   if (!b || b.reset < t) {
+    if (!b && buckets.size >= MAX_RATE_LIMIT_BUCKETS) {
+      pruneRateLimitBuckets(t);
+      if (buckets.size >= MAX_RATE_LIMIT_BUCKETS) {
+        const oldest = buckets.keys().next().value;
+        if (oldest !== undefined) buckets.delete(oldest);
+      }
+    }
     buckets.set(key, { n: 1, reset: t + windowMs });
     return true;
   }

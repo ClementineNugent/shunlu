@@ -56,6 +56,13 @@ const ANALYZE_PROMPT = `你是“顺路”无障碍环境体检助手。用户�
 }
 privacy_boxes 需列出画面中所有可辨认的人脸和机动车车牌；bbox 坐标基于这张 1000x1000 的图片（左上角为原点），没有则返回空数组。`;
 
+export class AiUnavailableError extends Error {
+  constructor(message = 'AI 审核与隐私打码服务暂时繁忙，请稍后重试') {
+    super(message);
+    this.name = 'AiUnavailableError';
+  }
+}
+
 function extractJson(text: string): any {
   const cleaned = text.replace(/```json|```/g, '');
   const start = cleaned.indexOf('{');
@@ -64,30 +71,52 @@ function extractJson(text: string): any {
   return JSON.parse(cleaned.slice(start, end + 1));
 }
 
-function sanitize(raw: any): Analysis {
+export function parseAnalyzeResponse(raw: any): Analysis {
   const category = CATEGORIES.includes(raw?.category) ? raw.category : '其他';
   const sev = Number(raw?.severity);
+  const accept = raw?.accept === true;
   return {
-    accept: raw?.accept !== false,
-    reject_reason: String(raw?.reject_reason || ''),
+    accept,
+    reject_reason: accept ? '' : String(raw?.reject_reason || ''),
     category,
     severity: (sev === 1 || sev === 3 ? sev : 2) as 1 | 2 | 3,
     title: String(raw?.title || category).slice(0, 20),
     description: String(raw?.description || '').slice(0, 120),
     department: String(raw?.department || '城管').slice(0, 20),
     channel: raw?.channel === '12315' ? '12315' : '12345',
-    privacy_boxes: Array.isArray(raw?.privacy_boxes)
-      ? raw.privacy_boxes
-          .filter((b: any) => Array.isArray(b?.bbox) && b.bbox.length === 4)
-          .map((b: any) => ({ type: b.type === 'plate' ? 'plate' : 'face', bbox: b.bbox.map(Number) }))
-      : [],
+    privacy_boxes: parsePrivacyBoxes(raw?.privacy_boxes),
+  };
+}
+
+export function parseRecheckModerationResponse(raw: any): { accept: boolean; reason: string; privacy_boxes: PrivacyBox[] } {
+  const accept = raw?.accept === true;
+  return {
+    accept,
+    reason: accept ? '' : String(raw?.reason || '请上传真实的现场环境照片'),
+    privacy_boxes: parsePrivacyBoxes(raw?.privacy_boxes),
+  };
+}
+
+export function parseCompareResponse(raw: any): AiCompareResult {
+  const accept = raw?.accept === true;
+  const sameScene = accept && raw?.same_scene === true;
+  const verdict: AiVerdict = raw?.verdict === 'fixed' || raw?.verdict === 'not_fixed' ? raw.verdict : 'uncertain';
+  const conf = Math.max(0, Math.min(100, Math.round(Number(raw?.confidence) || 0)));
+  return {
+    accept,
+    reason: accept ? '' : String(raw?.reason || '请上传真实的现场环境照片'),
+    sameScene,
+    verdict,
+    confidence: conf,
+    summary: String(raw?.summary || '').slice(0, 80),
+    privacyBoxes: parsePrivacyBoxes(raw?.privacy_boxes),
   };
 }
 
 export async function analyzeImage(aiCanvasJpeg: Buffer): Promise<Analysis> {
   if (!client) {
     await new Promise((r) => setTimeout(r, 1200));
-    return sanitize({
+    return parseAnalyzeResponse({
       accept: true,
       category: '盲道被占用',
       severity: 2,
@@ -111,10 +140,10 @@ export async function analyzeImage(aiCanvasJpeg: Buffer): Promise<Analysis> {
       },
     ],
   });
-  return sanitize(extractJson(res.choices[0]?.message?.content || ''));
+  return parseAnalyzeResponse(extractJson(res.choices[0]?.message?.content || ''));
 }
 
-/** 复查照片审核与隐私检测：过滤无关/不当图片，并定位人脸与车牌以自动打码 */
+/** 复查照片审核与隐私检测：过滤无关/不当图片，并定位人脸与车牌以自动打码；异常时严格阻断（fail-closed）防止未打码公开 */
 export async function moderateRecheckImage(aiCanvasJpeg: Buffer): Promise<{ accept: boolean; reason: string; privacy_boxes: PrivacyBox[] }> {
   if (!client) return { accept: true, reason: '', privacy_boxes: [] };
   try {
@@ -137,19 +166,10 @@ export async function moderateRecheckImage(aiCanvasJpeg: Buffer): Promise<{ acce
       },
       { timeout: 30_000 },
     );
-    const raw = extractJson(res.choices[0]?.message?.content || '');
-    return {
-      accept: raw?.accept !== false,
-      reason: String(raw?.reason || '请上传真实的现场环境照片'),
-      privacy_boxes: Array.isArray(raw?.privacy_boxes)
-        ? raw.privacy_boxes
-            .filter((b: any) => Array.isArray(b?.bbox) && b.bbox.length === 4)
-            .map((b: any) => ({ type: b.type === 'plate' ? 'plate' : 'face', bbox: b.bbox.map(Number) }))
-        : [],
-    };
+    return parseRecheckModerationResponse(extractJson(res.choices[0]?.message?.content || ''));
   } catch (e) {
-    console.warn('[ai] recheck moderation failed, allowing fallback:', (e as Error).message);
-    return { accept: true, reason: '', privacy_boxes: [] };
+    console.warn('[ai] recheck moderation failed (fail-closed):', (e as Error).message);
+    throw new AiUnavailableError();
   }
 }
 
@@ -251,29 +271,10 @@ export async function compareBeforeAfterImage(
       },
       { timeout: 38_000 },
     );
-    const raw = extractJson(res.choices[0]?.message?.content || '');
-    const verdict: AiVerdict = raw?.verdict === 'fixed' || raw?.verdict === 'not_fixed' ? raw.verdict : 'uncertain';
-    const conf = Math.max(0, Math.min(100, Math.round(Number(raw?.confidence) || 0)));
-    return {
-      accept: raw?.accept !== false,
-      reason: String(raw?.reason || '请上传真实的现场环境照片'),
-      sameScene: raw?.same_scene !== false,
-      verdict,
-      confidence: conf,
-      summary: String(raw?.summary || '').slice(0, 80),
-      privacyBoxes: parsePrivacyBoxes(raw?.privacy_boxes),
-    };
+    return parseCompareResponse(extractJson(res.choices[0]?.message?.content || ''));
   } catch (e) {
-    console.warn('[ai] before/after comparison failed, falling back to uncertain:', (e as Error).message);
-    return {
-      accept: true,
-      reason: '',
-      sameScene: true,
-      verdict: 'uncertain',
-      confidence: 0,
-      summary: 'AI 前后对比服务暂时繁忙，已转为人工二次复核',
-      privacyBoxes: [],
-    };
+    console.warn('[ai] before/after comparison failed (fail-closed):', (e as Error).message);
+    throw new AiUnavailableError('AI 前后对比与隐私打码服务暂时繁忙，请稍后重试');
   }
 }
 
