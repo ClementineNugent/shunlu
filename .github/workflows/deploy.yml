@@ -30,31 +30,53 @@ jobs:
 
       - name: Pull, build, and restart Shunlu on server
         run: |
-          ssh -o StrictHostKeyChecking=no root@"${{ secrets.DEPLOY_HOST }}" 'bash -se' <<'EOF'
+          ssh -o StrictHostKeyChecking=accept-new root@"${{ secrets.DEPLOY_HOST }}" 'bash -se' <<'EOF'
           cd /opt/shunlu
+          mkdir -p backups
+          TS=$(date -u +%Y-%m-%dT%H-%M-%SZ)
           # 备份失败时由 bash -e 中止部署，保留原代码、依赖和构建产物。
           if [ -f server/data/shunlu.db ]; then
-            mkdir -p backups
-            node -e '
+            BACKUP_TS="$TS" node -e '
               const Database = require("./node_modules/better-sqlite3");
               const db = new Database("server/data/shunlu.db", { readonly: true });
-              const ts = new Date().toISOString().replace(/[:.]/g, "-");
+              const ts = process.env.BACKUP_TS;
               db.backup(`backups/shunlu-${ts}.db`)
                 .catch((err) => { console.error("SQLite backup failed", err); process.exitCode = 1; })
                 .finally(() => db.close());
             '
             ls -1t backups/shunlu-*.db 2>/dev/null | tail -n +15 | xargs -r rm -f
           fi
-          cp -f web/dist/shunlu.apk /tmp/shunlu.apk 2>/dev/null || true
+          if [ -d server/uploads ]; then
+            tar -czf "backups/uploads-${TS}.tar.gz" --exclude='drafts' --exclude='drafts/*' -C server uploads
+            ls -1t backups/uploads-*.tar.gz 2>/dev/null | tail -n +8 | xargs -r rm -f
+          fi
+
+          PREV_SHA=$(git rev-parse HEAD)
           OLD_LOCK=$(sha256sum package-lock.json | awk '{print $1}')
+          cp -f web/dist/shunlu.apk /tmp/shunlu.apk 2>/dev/null || true
+
+          rollback() {
+            echo "DEPLOY_FAILED_ROLLING_BACK_TO_${PREV_SHA}"
+            set +e
+            git reset --hard "$PREV_SHA"
+            CUR_LOCK=$(sha256sum package-lock.json | awk '{print $1}')
+            if [ "$CUR_LOCK" != "$OLD_LOCK" ]; then
+              npm ci --no-audit --no-fund
+            fi
+            npm run build
+            cp -f /tmp/shunlu.apk web/dist/shunlu.apk 2>/dev/null || true
+            rm -f /tmp/shunlu.apk
+            systemctl restart shunlu
+          }
+
           git fetch origin main
           git reset --hard origin/main
           NEW_LOCK=$(sha256sum package-lock.json | awk '{print $1}')
           if [ "$OLD_LOCK" != "$NEW_LOCK" ]; then
-            npm ci --no-audit --no-fund
+            npm ci --no-audit --no-fund || { rollback; exit 1; }
           fi
-          npm run build
-          mv -f /tmp/shunlu.apk web/dist/shunlu.apk 2>/dev/null || true
+          npm run build || { rollback; exit 1; }
+          cp -f /tmp/shunlu.apk web/dist/shunlu.apk 2>/dev/null || true
           systemctl restart shunlu
           OK=0
           for i in $(seq 1 15); do
@@ -68,7 +90,9 @@ jobs:
             echo "HEALTH_CHECK_FAILED"
             systemctl status shunlu --no-pager -l || true
             journalctl -u shunlu -n 40 --no-pager || true
+            rollback
             exit 1
           fi
+          rm -f /tmp/shunlu.apk
           echo "AUTO_DEPLOY_OK"
           EOF
