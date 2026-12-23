@@ -7,6 +7,7 @@ import { useApp } from '../lib/store';
 
 type Props = {
   title: string;
+  reportUrl: string;
   score: number;
   grade: string;
   gradeColor: string;
@@ -18,7 +19,7 @@ type Props = {
 };
 
 /** 一键生成城市无障碍体检报告长图（PNG） */
-export default function ReportPoster({ title, score, grade, gradeColor, total, byCategory, overview, suggestions, onClose }: Props) {
+export default function ReportPoster({ title, reportUrl, score, grade, gradeColor, total, byCategory, overview, suggestions, onClose }: Props) {
   const [url, setUrl] = useState('');
   const { toast } = useApp();
   const mode = useMemo(getShareMode, []);
@@ -236,7 +237,7 @@ export default function ReportPoster({ title, score, grade, gradeColor, total, b
       ctx.fillStyle = '#0f172a';
       roundRect(ctx, 40, fy, W - 80, 165, 28);
       ctx.fill();
-      const qr = await QRCode.toDataURL(location.href, { margin: 1, width: 140, color: { dark: '#0f172a', light: '#ffffff' } });
+      const qr = await QRCode.toDataURL(reportUrl, { margin: 1, width: 140, color: { dark: '#0f172a', light: '#ffffff' } });
       const img = new Image();
       img.src = qr;
       await img.decode();
@@ -254,7 +255,7 @@ export default function ReportPoster({ title, score, grade, gradeColor, total, b
 
       setUrl(c.toDataURL('image/png'));
     })();
-  }, [title, score, grade, gradeColor, total, byCategory, overview, suggestions]);
+  }, [title, reportUrl, score, grade, gradeColor, total, byCategory, overview, suggestions]);
 
   // 通过 Portal 挂到 body，避免被带 transform 的页面容器裁切
   return createPortal(

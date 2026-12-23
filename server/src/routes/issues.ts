@@ -6,7 +6,7 @@ import { db, type IssueRow } from '../db.js';
 import { reverseGeocode } from '../geo.js';
 import { parseManualRegions, pixelate, readImageSize, saveImage, UPLOAD_DIR } from '../image.js';
 import { clientIp, GUEST_DAILY_ISSUES, isValidLatLng, now, rateLimit, uid } from '../lib/http.js';
-import { findNearbyDuplicates, ISSUE_SELECT, latestReopenTs, publicIssue, queryActionableIssues } from '../lib/issues.js';
+import { browseIssues, findNearbyDuplicates, ISSUE_SELECT, latestReopenTs, publicIssue, queryActionableIssues } from '../lib/issues.js';
 import { removeUploadQuietly, runTxWithPhotoCleanup } from '../lib/media.js';
 import { getUser, isAdmin } from '../lib/session.js';
 
@@ -168,19 +168,41 @@ issueRoutes.post('/api/issues', async (c) => {
   return c.json({ id });
 });
 
+// 城市导航独立聚合，不受首页当前页、关键词和分类的影响。
+issueRoutes.get('/api/issues/cities', (c) => {
+  const rows = db.prepare(`
+    WITH ranked AS (
+      SELECT city, lat, lng, COUNT(*) OVER (PARTITION BY city) AS count,
+             ROW_NUMBER() OVER (PARTITION BY city ORDER BY created_at DESC, id) AS position
+      FROM issues WHERE hidden = 0 AND city <> ''
+    )
+    SELECT city, lat, lng, count FROM ranked WHERE position = 1 ORDER BY count DESC, city
+  `).all();
+  return c.json(rows);
+});
+
 issueRoutes.get('/api/issues', (c) => {
-  const where = ['i.hidden = 0'];
-  const params: unknown[] = [];
-  const city = c.req.query('city');
-  const category = c.req.query('category');
-  const status = c.req.query('status');
-  if (city) (where.push('i.city = ?'), params.push(city));
-  if (category) (where.push('i.category = ?'), params.push(category));
-  if (status) (where.push('i.status = ?'), params.push(status));
-  const rows = db
-    .prepare(`${ISSUE_SELECT} WHERE ${where.join(' AND ')} ORDER BY i.created_at DESC LIMIT 1000`)
-    .all(...params) as IssueRow[];
-  return c.json(rows.map(publicIssue));
+  // 旧客户端继续接收数组。新客户端用 paged=1 获取分页元数据。
+  const paged = c.req.query('paged') === '1';
+  const offset = Number(c.req.query('offset') ?? 0);
+  const limit = Number(c.req.query('limit') ?? (paged ? 60 : 1000));
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 1000) {
+    return c.json({ error: '分页参数无效' }, 400);
+  }
+  const sort = c.req.query('sort') || 'latest';
+  if (sort !== 'latest' && sort !== 'nearest') return c.json({ error: '排序方式无效' }, 400);
+  let origin;
+  if (sort === 'nearest') {
+    const lat = Number(c.req.query('lat')?.trim() || NaN);
+    const lng = Number(c.req.query('lng')?.trim() || NaN);
+    if (!isValidLatLng(lat, lng)) return c.json({ error: '距离排序需要有效的位置' }, 400);
+    origin = { lat, lng };
+  }
+  const result = browseIssues({
+    city: c.req.query('city'), category: c.req.query('category'), status: c.req.query('status'),
+    keyword: c.req.query('q')?.trim() || '', origin, limit, offset,
+  });
+  return c.json(paged ? result : result.items);
 });
 
 issueRoutes.get('/api/issues/:id', (c) => {

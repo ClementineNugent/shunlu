@@ -20,6 +20,9 @@ type Props = {
   dataCities: CitySummary[];
   recentIssues: Issue[];
   matchedIssues: Issue[];
+  issueLoading: boolean;
+  issueError: string;
+  matchCount: number;
   matchedCities: CitySummary[];
   onClose: () => void;
   onSelectIssue: (item: Issue) => void;
@@ -42,6 +45,9 @@ export default function MapSearchPanel({
   dataCities,
   recentIssues,
   matchedIssues,
+  issueLoading,
+  issueError,
+  matchCount,
   matchedCities,
   onClose,
   onSelectIssue,
@@ -86,12 +92,13 @@ export default function MapSearchPanel({
       return;
     }
     const ctrl = new AbortController();
+    setPlaces([]);
     setPlaceLoading(true);
     const t = window.setTimeout(() => {
       const qs = new URLSearchParams({ q: kw });
       if (userCity) qs.set('region', userCity);
       api<{ items: PlaceItem[] }>(`/api/place-search?${qs}`, { signal: ctrl.signal })
-        .then((r) => setPlaces(r.items || []))
+        .then((r) => { if (!ctrl.signal.aborted) setPlaces(r.items || []); })
         .catch(() => {
           if (!ctrl.signal.aborted) setPlaces([]);
         })
@@ -524,7 +531,7 @@ export default function MapSearchPanel({
                 onChange={(e) => onQueryChange(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') onClose();
-                  if (e.key === 'Enter' && kw) {
+                  if (e.key === 'Enter' && kw && !e.nativeEvent.isComposing && !issueLoading) {
                     if (matchedIssues.length > 0) onSelectIssue(matchedIssues[0]);
                     else if (matchedCities.length > 0) {
                       const c = matchedCities[0];
@@ -571,7 +578,7 @@ export default function MapSearchPanel({
                   <div>
                     <p className="mb-2 text-[11px] font-semibold text-slate-400">已有记录的城市</p>
                     <div className="flex flex-wrap gap-1.5">
-                      {dataCities.map((c) => (
+                      {dataCities.slice(0, 12).map((c) => (
                         <button
                           key={c.city}
                           type="button"
@@ -589,7 +596,7 @@ export default function MapSearchPanel({
 
                 {dedupedRecentIssues.length > 0 && (
                   <div>
-                    <p className="mb-1.5 text-[11px] font-semibold text-slate-400">最新路障记录</p>
+                    <p className="mb-1.5 text-[11px] font-semibold text-slate-400">路障记录</p>
                     <ul className="divide-y divide-slate-100">
                       {dedupedRecentIssues.map(({ item, count }) => (
                         <li key={item.id}>
@@ -672,7 +679,7 @@ export default function MapSearchPanel({
 
                 {matchedIssues.length > 0 && (
                   <div>
-                    <p className="mb-1.5 text-[11px] font-semibold text-slate-400">相关路障（{matchedIssues.length}）</p>
+                    <p className="mb-1.5 text-[11px] font-semibold text-slate-400">相关路障（{matchCount}）</p>
                     <ul className="divide-y divide-slate-100">
                       {matchedIssues.slice(0, 6).map((item) => (
                         <li key={item.id}>
@@ -696,7 +703,9 @@ export default function MapSearchPanel({
                   </div>
                 )}
 
-                {!placeLoading && matchedIssues.length === 0 && matchedCities.length === 0 && places.length === 0 && (
+                {issueLoading && <p role="status" className="text-center text-sm text-slate-500">正在搜索路障…</p>}
+                {issueError && <p role="alert" className="text-center text-sm text-rose-700">{issueError}</p>}
+                {!issueLoading && !issueError && !placeLoading && matchedIssues.length === 0 && matchedCities.length === 0 && places.length === 0 && (
                   <p className="py-6 text-center text-[13px] text-slate-400">未找到相关路障或地点，换个关键词试试</p>
                 )}
               </div>

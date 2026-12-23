@@ -84,6 +84,7 @@ export function runMaintenanceCleanup(): void {
     db.prepare('DELETE FROM drafts WHERE id = ?').run(d.id);
   }
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(t);
+  db.prepare('DELETE FROM report_cache WHERE created_at < ?').run(t - 86400_000);
   db.prepare('DELETE FROM admin_sessions WHERE expires_at < ?').run(t);
   db.prepare(
     `DELETE FROM users

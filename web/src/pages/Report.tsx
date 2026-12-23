@@ -16,7 +16,8 @@ type ReportData = {
   scope: string;
   total: ReportTotals;
   byCategory: { category: string; n: number }[];
-  byDistrict: { district: string; n: number; fixed: number }[];
+  districtOptions: { district: string; n: number }[];
+  byDistrict: { city: string; district: string; n: number; fixed: number }[];
   top: Issue[];
   summary: string;
   generatedAt: number;
@@ -39,20 +40,21 @@ export default function Report() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api<{ cities: { city: string; issues: number }[] }>('/api/leaderboard')
-      .then((d) => setDataCities(d.cities))
+    api<{ city: string; count: number }[]>('/api/issues/cities')
+      .then(rows => setDataCities(rows.map(({ city, count }) => ({ city, issues: count }))))
       .catch(() => {});
   }, []);
 
   useEffect(() => {
     const ctrl = new AbortController();
     setData(null);
+    setPosterOpen(false);
     setError('');
     const q = new URLSearchParams();
     if (activeCity) q.set('city', activeCity);
     if (district) q.set('district', district);
     api<ReportData>(`/api/report?${q}`, { signal: ctrl.signal })
-      .then(setData)
+      .then(result => { if (!ctrl.signal.aborted) setData(result); })
       .catch((e) => !ctrl.signal.aborted && setError(e.message));
     return () => ctrl.abort();
   }, [activeCity, district]);
@@ -76,10 +78,16 @@ export default function Report() {
   const max = Math.max(1, ...(data?.byCategory.map((c) => c.n) || [1]));
   const health = data && data.total.n > 0 ? calcHealth(data.total) : null;
   const parsed = useMemo(() => (data?.summary ? parseSummary(data.summary) : { overview: '', suggestions: [] }), [data?.summary]);
-  const titleText = `${activeCity ? `${activeCity}${district}` : '全国'}无障碍体检报告`;
+  const titleText = `${data?.scope || activeCity + district || '全国'}无障碍体检报告`;
+  // 明确保存生成报告时的范围，接收方的定位不应改变分享内容。
+  const shareParams = new URLSearchParams();
+  if (activeCity) shareParams.set('city', activeCity);
+  else shareParams.set('scope', 'all');
+  if (district) shareParams.set('district', district);
+  const reportUrl = `${location.origin}/report?${shareParams}`;
 
   async function copyReportLink() {
-    const url = location.href;
+    const url = reportUrl;
     try {
       await navigator.clipboard.writeText(url);
     } catch {
@@ -87,8 +95,12 @@ export default function Report() {
       ta.value = url;
       document.body.appendChild(ta);
       ta.select();
-      document.execCommand('copy');
+      const copied = document.execCommand('copy');
       ta.remove();
+      if (!copied) {
+        toast('复制失败，请使用分享长图中的二维码');
+        return;
+      }
     }
     toast('已复制报告链接，粘贴到电脑或系统浏览器即可打印 PDF');
   }
@@ -105,7 +117,7 @@ export default function Report() {
           <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
         </button>
 
-        {activeCity && (
+        {(activeCity || district) && (
           <button
             onClick={() => selectCity('')}
             className="shrink-0 rounded-full px-2.5 py-1.5 text-[12px] font-medium text-slate-500 transition active:bg-slate-100"
@@ -130,7 +142,7 @@ export default function Report() {
         <h1 className="mt-1 text-[20px] font-bold leading-snug tracking-tight sm:text-[23px] [text-wrap:balance]">{titleText}</h1>
         <p className="mt-1 text-[12px] text-white/70">更新于 {data ? new Date(data.generatedAt).toLocaleString('zh-CN') : '…'}</p>
 
-        {activeCity && data && data.byDistrict.length > 0 && (
+        {activeCity && data && data.districtOptions.length > 0 && (
           <div className="no-print no-scrollbar mt-4 flex gap-1.5 overflow-x-auto pb-0.5">
             <button
               onClick={() => setParams({ city: activeCity })}
@@ -138,7 +150,7 @@ export default function Report() {
             >
               全市
             </button>
-            {data.byDistrict.map((d) => (
+            {data.districtOptions.map((d) => (
               <button
                 key={d.district}
                 onClick={() => setParams({ city: activeCity, district: d.district })}
@@ -251,11 +263,13 @@ export default function Report() {
                 </thead>
                 <tbody>
                   {data.byDistrict.map((d) => (
-                    <tr key={d.district} className="border-b border-slate-50 last:border-0">
+                    <tr key={JSON.stringify([d.city, d.district])} className="border-b border-slate-50 last:border-0">
                       <td className="py-2.5">
-                        <button className="font-medium text-brand" onClick={() => setParams(activeCity ? { city: activeCity, district: d.district } : { scope: 'all', district: d.district })}>
-                          {d.district}
-                        </button>
+                        {d.city ? (
+                          <button className="font-medium text-brand" onClick={() => setParams({ city: d.city, district: d.district })}>
+                            {activeCity ? d.district : `${d.city} · ${d.district}`}
+                          </button>
+                        ) : `城市未知 · ${d.district}`}
                       </td>
                       <td>{d.n}</td>
                       <td>{d.fixed}</td>
@@ -337,6 +351,7 @@ export default function Report() {
         <Suspense fallback={null}>
           <ReportPoster
             title={titleText}
+            reportUrl={reportUrl}
             score={health.score}
             grade={health.grade}
             gradeColor={health.color}

@@ -58,6 +58,8 @@ type Props = {
   onSelectCluster?: (issues: Issue[]) => void;
   /** 选点模式：地图中心固定一个图钉，拖动地图选择位置 */
   onCenterChange?: (c: { lat: number; lng: number }) => void;
+  /** 浏览地图时更新附近记录，保留标记聚合和路线图层。 */
+  onViewportChange?: (c: { lat: number; lng: number }) => void;
   me?: { lat: number; lng: number } | null;
   className?: string;
 };
@@ -73,6 +75,7 @@ function MapViewInner({
   onSelect,
   onSelectCluster,
   onCenterChange,
+  onViewportChange,
   me,
   className,
 }: Props) {
@@ -91,8 +94,8 @@ function MapViewInner({
   const routeObsStylesRef = useRef<Record<string, any>>({});
   const fittedRouteIdRef = useRef<string>('');
   const [error, setError] = useState('');
-  const cbRef = useRef({ onSelect, onSelectCluster, onCenterChange });
-  cbRef.current = { onSelect, onSelectCluster, onCenterChange };
+  const cbRef = useRef({ onSelect, onSelectCluster, onCenterChange, onViewportChange });
+  cbRef.current = { onSelect, onSelectCluster, onCenterChange, onViewportChange };
   const latestRef = useRef({ center, zoom, issues, me, route });
   latestRef.current = { center, zoom, issues, me, route };
 
@@ -321,6 +324,7 @@ function MapViewInner({
 
   useEffect(() => {
     let destroyed = false;
+    let centerTimer = 0;
     loadTMap(tmapKey)
       .then((TMap) => {
         if (destroyed || !el.current) return;
@@ -397,13 +401,15 @@ function MapViewInner({
           geometries: [],
         });
 
-        if (cbRef.current.onCenterChange) {
-          let t = 0;
+        if (cbRef.current.onCenterChange || cbRef.current.onViewportChange) {
           map.on('center_changed', () => {
-            window.clearTimeout(t);
-            t = window.setTimeout(() => {
+            window.clearTimeout(centerTimer);
+            centerTimer = window.setTimeout(() => {
+              if (destroyed) return;
               const c = map.getCenter();
-              cbRef.current.onCenterChange?.({ lat: c.getLat(), lng: c.getLng() });
+              const point = { lat: c.getLat(), lng: c.getLng() };
+              cbRef.current.onCenterChange?.(point);
+              cbRef.current.onViewportChange?.(point);
             }, 250);
           });
         }
@@ -416,6 +422,7 @@ function MapViewInner({
 
     return () => {
       destroyed = true;
+      window.clearTimeout(centerTimer);
       clusterRef.current?.setGeometries?.([]);
       clusterRef.current?.setMap?.(null);
       clusterRef.current = null;

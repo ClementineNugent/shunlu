@@ -333,3 +333,53 @@ export function queryActionableIssues(params: {
   const enrich = (task: Task) => ({ ...details.get(task.id)!, ...task });
   return { counts, needConfirm: quick.map(enrich), items: selected.map(enrich), nextOffset };
 }
+
+/** 先在可见记录中匹配和排序，最后只为当前页加载完整详情。 */
+export function browseIssues(params: {
+  city?: string;
+  category?: string;
+  status?: string;
+  keyword: string;
+  origin?: LatLng;
+  limit: number;
+  offset: number;
+}) {
+  const clauses = ['i.hidden = 0'];
+  const args: string[] = [];
+  for (const field of ['city', 'category', 'status'] as const) {
+    const value = params[field];
+    if (value) {
+      clauses.push(`i.${field} = ?`);
+      args.push(value);
+    }
+  }
+  // instr 将 % 和 _ 作为普通字符，与原先前端 includes 的语义一致。
+  if (params.keyword) {
+    const columns = ['i.title', 'i.description', 'i.address', 'i.city', 'i.district', 'i.category', 'u.nickname'];
+    clauses.push('(' + columns.map(column => `instr(lower(${column}), lower(?)) > 0`).join(' OR ') + ')');
+    args.push(...columns.map(() => params.keyword));
+  }
+  const join = params.keyword ? 'JOIN users u ON u.id = i.user_id' : '';
+  const from = `FROM issues i ${join} WHERE ${clauses.join(' AND ')}`;
+  const { origin, limit, offset } = params;
+  let total: number;
+  let ids: string[];
+  if (origin) {
+    const rows = db.prepare(`SELECT i.id, i.lat, i.lng, i.created_at ${from}`).all(...args) as
+      Pick<IssueRow, 'id' | 'lat' | 'lng' | 'created_at'>[];
+    total = rows.length;
+    ids = rows
+      .map(row => ({ id: row.id, createdAt: row.created_at, distance: distanceMeters(origin, row) }))
+      .sort((a, b) => a.distance - b.distance || b.createdAt - a.createdAt || a.id.localeCompare(b.id))
+      .slice(offset, offset + limit)
+      .map(row => row.id);
+  } else {
+    total = (db.prepare(`SELECT COUNT(*) AS n ${from}`).get(...args) as { n: number }).n;
+    const rows = db.prepare(`SELECT i.id ${from} ORDER BY i.created_at DESC, i.id LIMIT ? OFFSET ?`)
+      .all(...args, limit, offset) as { id: string }[];
+    ids = rows.map(row => row.id);
+  }
+  const details = issueDetails(ids);
+  const items = ids.map(id => details.get(id)!);
+  return { items, total, nextOffset: offset + ids.length < total ? offset + ids.length : null };
+}
