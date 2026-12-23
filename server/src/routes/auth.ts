@@ -1,6 +1,6 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { hashPassword, newToken, verifyPassword } from '../auth.js';
-import { db, POINTS_SQL, type IssueRow, type User } from '../db.js';
+import { db, HANDLED_UPDATE_TYPES_SQL, POINTS_SQL, type IssueRow, type User } from '../db.js';
 import {
   clientIp,
   createGuestNickname,
@@ -16,16 +16,16 @@ import { createSession, getUser } from '../lib/session.js';
 
 export const authRoutes = new Hono();
 
-authRoutes.post('/api/auth/register', async (c) => {
+async function registerFormalAccount(c: Context, opts: { pwdError: string; dupError: string; limitError: string }) {
   const body = await c.req.json().catch(() => ({}));
   const check = validNickname(body.nickname);
   if (!check.ok) return c.json({ error: check.error }, 400);
   const password = String(body.password || '');
-  if (password.length < 6 || password.length > 64) return c.json({ error: '请设置 6–64 位登录密码' }, 400);
-  if (!rateLimit(`reg:${clientIp(c)}`, 15, 3600_000)) return c.json({ error: '注册太频繁，请稍后再试' }, 429);
+  if (password.length < 6 || password.length > 64) return c.json({ error: opts.pwdError }, 400);
+  if (!rateLimit(`reg:${clientIp(c)}`, 15, 3600_000)) return c.json({ error: opts.limitError }, 429);
 
   const dup = db.prepare('SELECT id FROM users WHERE LOWER(nickname) = LOWER(?)').get(check.value);
-  if (dup) return c.json({ error: '该昵称已被使用，如果是你的账号请切换「登录」', code: 'NICKNAME_TAKEN' }, 409);
+  if (dup) return c.json({ error: opts.dupError, code: 'NICKNAME_TAKEN' }, 409);
 
   const id = uid();
   const token = newToken();
@@ -44,19 +44,34 @@ authRoutes.post('/api/auth/register', async (c) => {
   }
   const sessionToken = createSession(id);
   return c.json({ id, token: sessionToken, nickname: check.value, role: 'user', hasPassword: true, isGuest: false });
-});
+}
+
+function syncDenormalizedNickname(userId: string, nickname: string): void {
+  db.prepare('UPDATE issues SET handler_name = ? WHERE handler_user_id = ?').run(nickname, userId);
+  db.prepare('UPDATE issues SET pass_by = ? WHERE pass_user_id = ?').run(nickname, userId);
+}
+
+authRoutes.post('/api/auth/register', (c) =>
+  registerFormalAccount(c, {
+    pwdError: '请设置 6–64 位登录密码',
+    dupError: '该昵称已被使用，如果是你的账号请切换「登录」',
+    limitError: '注册太频繁，请稍后再试',
+  }),
+);
 
 authRoutes.post('/api/auth/login', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const name = String(body.nickname || '').trim();
   const password = String(body.password || '');
   if (!name || !password) return c.json({ error: '请填写昵称和密码' }, 400);
-  if (!rateLimit(`login:${clientIp(c)}:${name.toLowerCase()}`, 10, 600_000)) {
+  if (password.length > 64) return c.json({ error: '昵称或密码错误' }, 401);
+  const ip = clientIp(c);
+  if (!rateLimit(`login:ip:${ip}`, 30, 600_000) || !rateLimit(`login:${ip}:${name.toLowerCase()}`, 10, 600_000)) {
     return c.json({ error: '尝试次数过多，请 10 分钟后再试' }, 429);
   }
 
   const user = db.prepare('SELECT * FROM users WHERE LOWER(nickname) = LOWER(?)').get(name) as User | undefined;
-  if (!user) return c.json({ error: '昵称或密码错误' }, 401);
+  if (!user || user.id === 'system_admin') return c.json({ error: '昵称或密码错误' }, 401);
   if (user.is_guest) {
     return c.json({ error: '该昵称是临时访客账号，请在原设备点击「升级正式账号」设置昵称与密码' }, 400);
   }
@@ -88,15 +103,19 @@ authRoutes.post('/api/auth/guest', (c) => {
   const token = newToken();
   const nickname = createGuestNickname();
   const t = now();
-  db.prepare('INSERT INTO users (id, token, nickname, password_hash, role, is_guest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-    id,
-    token,
-    nickname,
-    '',
-    'user',
-    1,
-    t,
-  );
+  try {
+    db.prepare('INSERT INTO users (id, token, nickname, password_hash, role, is_guest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      id,
+      token,
+      nickname,
+      '',
+      'user',
+      1,
+      t,
+    );
+  } catch {
+    return c.json({ error: '创建访客身份失败，请重试' }, 409);
+  }
   const sessionToken = createSession(id);
   return c.json({ id, token: sessionToken, nickname, role: 'user', hasPassword: false, isGuest: true });
 });
@@ -116,11 +135,15 @@ authRoutes.post('/api/auth/upgrade', async (c) => {
   if (dup) return c.json({ error: '该昵称已被使用，请换一个昵称或切换「已有账号登录」', code: 'NICKNAME_TAKEN' }, 409);
 
   try {
-    db.prepare('UPDATE users SET nickname = ?, password_hash = ?, is_guest = 0 WHERE id = ?').run(
-      check.value,
-      hashPassword(password),
-      user.id,
-    );
+    const syncUpgrade = db.transaction(() => {
+      db.prepare('UPDATE users SET nickname = ?, password_hash = ?, is_guest = 0 WHERE id = ?').run(
+        check.value,
+        hashPassword(password),
+        user.id,
+      );
+      syncDenormalizedNickname(user.id, check.value);
+    });
+    syncUpgrade();
   } catch {
     return c.json({ error: '该昵称已被使用，请换一个昵称', code: 'NICKNAME_TAKEN' }, 409);
   }
@@ -133,30 +156,13 @@ authRoutes.post('/api/auth/logout', (c) => {
   return c.json({ ok: true });
 });
 
-authRoutes.post('/api/users', async (c) => {
-  const body = await c.req.json().catch(() => ({}));
-  const check = validNickname(body.nickname);
-  if (!check.ok) return c.json({ error: check.error }, 400);
-  const password = String(body.password || '');
-  if (password.length < 6) return c.json({ error: '请设置至少 6 位密码以保护你的账号' }, 400);
-  if (!rateLimit(`reg:${clientIp(c)}`, 15, 3600_000)) return c.json({ error: '操作太频繁，请稍后再试' }, 429);
-  const dup = db.prepare('SELECT id FROM users WHERE LOWER(nickname) = LOWER(?)').get(check.value);
-  if (dup) return c.json({ error: '该昵称已被使用，请换一个昵称或直接登录', code: 'NICKNAME_TAKEN' }, 409);
-
-  const id = uid();
-  const token = newToken();
-  const t = now();
-  db.prepare('INSERT INTO users (id, token, nickname, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
-    id,
-    token,
-    check.value,
-    hashPassword(password),
-    'user',
-    t,
-  );
-  const sessionToken = createSession(id);
-  return c.json({ id, token: sessionToken, nickname: check.value, role: 'user', hasPassword: true, isGuest: false });
-});
+authRoutes.post('/api/users', (c) =>
+  registerFormalAccount(c, {
+    pwdError: '请设置 6–64 位密码以保护你的账号',
+    dupError: '该昵称已被使用，请换一个昵称或直接登录',
+    limitError: '操作太频繁，请稍后再试',
+  }),
+);
 
 authRoutes.get('/api/me', (c) => {
   const user = getUser(c);
@@ -169,6 +175,13 @@ authRoutes.get('/api/me', (c) => {
         (SELECT COUNT(*) FROM confirmations c JOIN issues i ON i.id = c.issue_id WHERE i.user_id = u.id AND i.hidden = 0) AS confirmed,
         (SELECT COUNT(*) FROM confirmations c JOIN issues i ON i.id = c.issue_id WHERE c.user_id = u.id AND i.hidden = 0) AS helped,
         (SELECT COUNT(*) FROM updates up JOIN issues i ON i.id = up.issue_id WHERE up.user_id = u.id AND up.type IN ('fixed','recheck','fixed_claim') AND i.hidden = 0) AS rechecks,
+        (SELECT COUNT(*) FROM issues i WHERE i.hidden = 0 AND (
+          i.handler_user_id = u.id OR EXISTS (
+            SELECT 1 FROM updates up
+            WHERE up.issue_id = i.id AND up.user_id = u.id
+              AND up.type IN (${HANDLED_UPDATE_TYPES_SQL})
+          )
+        )) AS handled,
         (SELECT COUNT(DISTINCT city) FROM issues i WHERE i.user_id = u.id AND i.hidden = 0 AND i.city <> '') AS cities
       FROM users u WHERE u.id = ?`,
     )
@@ -178,11 +191,28 @@ authRoutes.get('/api/me', (c) => {
     .prepare(`${ISSUE_SELECT} WHERE i.user_id = ? AND i.hidden = 0 ORDER BY i.created_at DESC LIMIT 100`)
     .all(user.id) as IssueRow[];
 
+  const handledIssues = db
+    .prepare(
+      `${ISSUE_SELECT}
+       WHERE i.hidden = 0
+         AND (
+           i.handler_user_id = ?
+           OR EXISTS (
+             SELECT 1 FROM updates up
+             WHERE up.issue_id = i.id AND up.user_id = ?
+               AND up.type IN (${HANDLED_UPDATE_TYPES_SQL})
+           )
+         )
+       ORDER BY i.updated_at DESC
+       LIMIT 60`,
+    )
+    .all(user.id, user.id) as IssueRow[];
+
   const seq = user.is_guest
     ? 0
     : (
         db
-          .prepare('SELECT COUNT(*) AS n FROM users WHERE is_guest = 0 AND (created_at < ? OR (created_at = ? AND id <= ?))')
+          .prepare("SELECT COUNT(*) AS n FROM users WHERE is_guest = 0 AND id <> 'system_admin' AND (created_at < ? OR (created_at = ? AND id <= ?))")
           .get(user.created_at, user.created_at, user.id) as { n: number }
       ).n;
 
@@ -206,6 +236,7 @@ authRoutes.get('/api/me', (c) => {
     level: levelOf(stats.points),
     badges: computeBadges(stats),
     issues: mine.map(publicIssue),
+    handledIssues: handledIssues.map(publicIssue),
   });
 });
 
@@ -213,12 +244,21 @@ authRoutes.patch('/api/me', async (c) => {
   const user = getUser(c);
   if (!user) return c.json({ error: '未登录' }, 401);
   if (user.is_guest) return c.json({ error: '访客账号请通过「升级正式账号」同时设置昵称和密码' }, 403);
+  if (!rateLimit(`rename:${user.id}`, 10, 3600_000)) return c.json({ error: '改名太频繁，请稍后再试' }, 429);
   const { nickname } = await c.req.json().catch(() => ({}));
   const check = validNickname(nickname);
   if (!check.ok) return c.json({ error: check.error }, 400);
   const dup = db.prepare('SELECT id FROM users WHERE LOWER(nickname) = LOWER(?) AND id <> ?').get(check.value, user.id);
   if (dup) return c.json({ error: '该昵称已被其他用户使用，请换一个', code: 'NICKNAME_TAKEN' }, 409);
-  db.prepare('UPDATE users SET nickname = ? WHERE id = ?').run(check.value, user.id);
+  const syncRename = db.transaction(() => {
+    db.prepare('UPDATE users SET nickname = ? WHERE id = ?').run(check.value, user.id);
+    syncDenormalizedNickname(user.id, check.value);
+  });
+  try {
+    syncRename();
+  } catch {
+    return c.json({ error: '该昵称已被其他用户使用，请换一个', code: 'NICKNAME_TAKEN' }, 409);
+  }
   return c.json({ ok: true, nickname: check.value });
 });
 
@@ -226,10 +266,15 @@ authRoutes.post('/api/me/password', async (c) => {
   const user = getUser(c);
   if (!user) return c.json({ error: '未登录' }, 401);
   if (user.is_guest) return c.json({ error: '访客账号请通过「升级正式账号」同时设置昵称和密码' }, 403);
+  if (!rateLimit(`pwd:${user.id}`, 10, 600_000) || !rateLimit(`pwdip:${clientIp(c)}`, 20, 600_000)) {
+    return c.json({ error: '修改密码尝试过于频繁，请 10 分钟后再试' }, 429);
+  }
   const { oldPassword, newPassword } = await c.req.json().catch(() => ({}));
+  const oldStr = String(oldPassword || '');
   const next = String(newPassword || '');
   if (next.length < 6 || next.length > 64) return c.json({ error: '新密码需为 6–64 位' }, 400);
-  if (user.password_hash && !verifyPassword(String(oldPassword || ''), user.password_hash)) {
+  if (oldStr.length > 64) return c.json({ error: '原密码不正确' }, 400);
+  if (user.password_hash && !verifyPassword(oldStr, user.password_hash)) {
     return c.json({ error: '原密码不正确' }, 400);
   }
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(next), user.id);

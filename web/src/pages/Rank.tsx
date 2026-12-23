@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 
 type Data = {
-  users: { id: string; nickname: string; points: number; issues: number }[];
+  users: { id: string; nickname: string; points: number; issues: number; handled?: number }[];
   cities: { city: string; issues: number; fixed: number; users: number }[];
 };
 
@@ -17,17 +17,28 @@ export default function Rank() {
   const [guestPoints, setGuestPoints] = useState<number | null>(null);
 
   useEffect(() => {
-    api<Data>(`/api/leaderboard${city ? `?city=${encodeURIComponent(city)}` : ''}`)
-      .then(setData)
-      .catch((e) => toast(e.message));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [city, isGuest]);
+    const ctrl = new AbortController();
+    api<Data>(`/api/leaderboard${city ? `?city=${encodeURIComponent(city)}` : ''}`, { signal: ctrl.signal })
+      .then((d) => {
+        if (!ctrl.signal.aborted) setData(d);
+      })
+      .catch((e) => {
+        if (!ctrl.signal.aborted) toast(e.message);
+      });
+    return () => ctrl.abort();
+  }, [city, isGuest, toast]);
 
   useEffect(() => {
     if (loggedIn && isGuest) {
-      api<{ stats: { points: number } }>('/api/me')
-        .then((m) => setGuestPoints(m.stats.points))
-        .catch(() => setGuestPoints(0));
+      const ctrl = new AbortController();
+      api<{ stats: { points: number } }>('/api/me', { signal: ctrl.signal })
+        .then((m) => {
+          if (!ctrl.signal.aborted) setGuestPoints(m.stats.points);
+        })
+        .catch(() => {
+          if (!ctrl.signal.aborted) setGuestPoints(0);
+        });
+      return () => ctrl.abort();
     } else {
       setGuestPoints(null);
     }
@@ -106,8 +117,14 @@ export default function Rank() {
                 <li key={u.id} className="flex items-center gap-3 rounded-2xl border border-slate-200/70 bg-white px-3.5 py-3 shadow-xs">
                   <RankNum idx={i} />
                   <span className="flex-1 truncate text-[15px] font-semibold text-slate-900">{u.nickname}</span>
-                  <span className="text-[12px] text-slate-500">{u.issues} 处标记</span>
-                  <span className="w-16 text-right text-[15px] font-bold text-brand">{u.points} 分</span>
+                  <span className="shrink-0 whitespace-nowrap text-[12px] text-slate-500">
+                    {u.issues > 0 && (u.handled ?? 0) > 0
+                      ? `${u.issues} 标记 · ${u.handled} 处理`
+                      : (u.handled ?? 0) > 0
+                        ? `${u.handled} 处处理`
+                        : `${u.issues} 处标记`}
+                  </span>
+                  <span className="w-16 shrink-0 whitespace-nowrap text-right text-[15px] font-bold text-brand">{u.points} 分</span>
                 </li>
               ))}
               {data && data.users.length === 0 && <p className="py-16 text-center text-[14px] text-slate-400">还没有人上榜，去随手拍下第一条吧</p>}

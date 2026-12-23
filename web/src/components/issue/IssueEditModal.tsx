@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import { SEVERITY_TEXT } from '../../lib/api';
+import { useModalDismiss } from '../../lib/useModalDismiss';
 
 export type EditFormState = {
   title: string;
@@ -18,8 +19,16 @@ type Props = {
 };
 
 export default function IssueEditModal({ form, categories, busy, onChange, onSubmit, onClose }: Props) {
+  useModalDismiss(true, onClose);
+
   return (
-    <div className="fixed inset-0 z-[1000] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center" onClick={onClose}>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="编辑标记信息"
+      className="fixed inset-0 z-[1000] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center"
+      onClick={onClose}
+    >
       <form
         onSubmit={onSubmit}
         onClick={(e) => e.stopPropagation()}

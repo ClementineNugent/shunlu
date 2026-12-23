@@ -3,7 +3,7 @@ import { api, getToken, setToken, type Config } from './api';
 import { locate } from './geo';
 
 type Profile = { name: string; phone: string };
-export type UserGeo = { lat: number; lng: number; city: string; district: string; address: string };
+export type UserGeo = { lat: number; lng: number; city: string; district: string; address: string; fetchedAt?: number };
 export type AuthModalMode = 'login' | 'register' | 'upgrade' | null;
 
 type AppState = {
@@ -28,6 +28,7 @@ type AppState = {
   saveProfile: (p: Profile) => void;
   userGeo: UserGeo | null;
   refreshGeo: (silent?: boolean) => Promise<UserGeo | null>;
+  getFreshGeo: () => Promise<UserGeo | null>;
   toast: (msg: string) => void;
 };
 
@@ -46,9 +47,10 @@ let toastTimer = 0;
 function emitToast(msg: string) {
   for (const fn of toastListeners) fn(msg);
   window.clearTimeout(toastTimer);
+  const duration = msg.length > 22 ? 4200 : 2800;
   toastTimer = window.setTimeout(() => {
     for (const fn of toastListeners) fn('');
-  }, 2800);
+  }, duration);
 }
 
 function ToastHost() {
@@ -63,7 +65,7 @@ function ToastHost() {
     <div
       role="status"
       aria-live="polite"
-      className={`pointer-events-none fixed left-1/2 top-12 z-[1100] -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-900/90 px-4 py-2 text-[14px] font-medium text-white shadow-lg backdrop-blur-md transition-opacity ${msg ? 'opacity-100' : 'opacity-0'}`}
+      className={`pointer-events-none fixed left-1/2 top-12 z-[1100] w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 break-words rounded-2xl bg-slate-900/92 px-4 py-2.5 text-center text-[13.5px] font-medium leading-snug text-white shadow-lg backdrop-blur-md transition-opacity ${msg ? 'opacity-100' : 'opacity-0'}`}
     >
       {msg}
     </div>
@@ -79,6 +81,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [loggedIn, setLoggedIn] = useState(() => !!getToken());
   const [authModal, setAuthModal] = useState<AuthModalMode>(null);
   const guestPromiseRef = useRef<Promise<boolean> | null>(null);
+  const geoPromiseRef = useRef<Promise<UserGeo | null> | null>(null);
   const [profile, setProfile] = useState<Profile>(() => {
     try {
       return JSON.parse(localStorage.getItem(PROFILE_KEY) || '') as Profile;
@@ -100,25 +103,58 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const refreshGeo = useCallback(
     async (silent = false) => {
-      try {
-        const p = await locate();
-        const g = await api<{ address: string; city: string; district: string }>(`/api/geocode?lat=${p.lat}&lng=${p.lng}`).catch(() => ({
-          address: '',
-          city: '',
-          district: '',
-        }));
-        const next: UserGeo = { lat: p.lat, lng: p.lng, city: g.city || '', district: g.district || '', address: g.address || '' };
-        setUserGeo(next);
-        sessionStorage.setItem(GEO_KEY, JSON.stringify(next));
-        sessionStorage.setItem('shunlu.center', JSON.stringify({ lat: p.lat, lng: p.lng }));
-        return next;
-      } catch (e) {
-        if (!silent) toast((e as Error).message);
-        return null;
-      }
+      if (geoPromiseRef.current) return geoPromiseRef.current;
+      const run = (async () => {
+        try {
+          const p = await locate();
+          const g = await api<{ address: string; city: string; district: string }>(`/api/geocode?lat=${p.lat}&lng=${p.lng}`).catch(() => ({
+            address: '',
+            city: '',
+            district: '',
+          }));
+          const next: UserGeo = {
+            lat: p.lat,
+            lng: p.lng,
+            city: g.city || '',
+            district: g.district || '',
+            address: g.address || '',
+            fetchedAt: Date.now(),
+          };
+          setUserGeo(next);
+          sessionStorage.setItem(GEO_KEY, JSON.stringify(next));
+          sessionStorage.setItem('shunlu.center', JSON.stringify({ lat: p.lat, lng: p.lng }));
+          return next;
+        } catch (e) {
+          if (!silent) toast((e as Error).message);
+          return null;
+        } finally {
+          geoPromiseRef.current = null;
+        }
+      })();
+      geoPromiseRef.current = run;
+      return run;
     },
     [toast],
   );
+
+  const GEO_FRESH_TTL_MS = 5 * 60_000;
+  const GEO_FALLBACK_MAX_MS = 15 * 60_000;
+  const getFreshGeo = useCallback(async (): Promise<UserGeo | null> => {
+    const nowTs = Date.now();
+    if (userGeo?.fetchedAt && nowTs - userGeo.fetchedAt < GEO_FRESH_TTL_MS) {
+      return userGeo;
+    }
+    const fresh = await Promise.race<UserGeo | null>([
+      refreshGeo(true),
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
+    ]);
+    if (fresh) return fresh;
+    // 超过 15 分钟的历史缓存定位不再用于「附近现场确认」判定，防止离开现场数小时后误标现场距离
+    if (userGeo?.fetchedAt && nowTs - userGeo.fetchedAt < GEO_FALLBACK_MAX_MS) {
+      return userGeo;
+    }
+    return null;
+  }, [userGeo, refreshGeo]);
 
   useEffect(() => {
     api<Config>('/api/config').then(setConfig).catch(() => setConfig({ tmapKey: '', aiMock: true, categories: [] }));
@@ -274,6 +310,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       saveProfile,
       userGeo,
       refreshGeo,
+      getFreshGeo,
       toast,
     }),
     [
@@ -298,6 +335,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       saveProfile,
       userGeo,
       refreshGeo,
+      getFreshGeo,
       toast,
     ],
   );

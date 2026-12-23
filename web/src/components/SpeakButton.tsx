@@ -16,11 +16,13 @@ export default function SpeakButton({ text, label = '语音播报', className = 
   }
 
   useEffect(() => {
+    setSpeaking(false);
     return () => {
       clearWatchdog();
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
+      setSpeaking(false);
     };
   }, [text]);
 

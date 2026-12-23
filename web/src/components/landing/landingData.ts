@@ -6,7 +6,7 @@ export type HeroRow = {
   id: string;
   title: string;
   address: string;
-  status: 'pending' | 'reported' | 'fixed';
+  status: 'pending' | 'reported' | 'processing' | 'fixed';
   thumb: string;
   color: string;
 };

@@ -1,5 +1,6 @@
-import { Award, Compass, Eye, Handshake, KeyRound, Lock, LogIn, LogOut, Megaphone, Pencil, RefreshCw, Search, Share2, ShieldAlert, Sparkles, Wrench } from 'lucide-react';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Award, ChevronRight, ClipboardCheck, Compass, Eye, Handshake, KeyRound, Lock, LogIn, LogOut, Megaphone, Pencil, RefreshCw, Search, Share2, ShieldAlert, Sparkles, Wrench } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import IssueCard from '../components/IssueCard';
 import { api, type Issue } from '../lib/api';
 import { useApp } from '../lib/store';
@@ -14,10 +15,11 @@ type MeData = {
   hasPassword: boolean;
   isGuest: boolean;
   guestQuota: { dailyIssueLimit: number; todayIssues: number; analyzeHourlyLimit: number } | null;
-  stats: { points: number; issues: number; fixed: number; confirmed: number; helped: number; rechecks: number; cities: number };
+  stats: { points: number; issues: number; fixed: number; confirmed: number; helped: number; rechecks: number; handled?: number; cities: number };
   level: { name: string; index: number; next: { name: string; need: number } | null };
   badges: { id: string; name: string; desc: string; got: boolean }[];
   issues: Issue[];
+  handledIssues?: Issue[];
 };
 
 const BADGE_ICON: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -27,6 +29,7 @@ const BADGE_ICON: Record<string, React.ComponentType<{ className?: string }>> = 
   helper: Handshake,
   fixer: Wrench,
   recheck: RefreshCw,
+  handler: ClipboardCheck,
   traveler: Compass,
 };
 
@@ -40,13 +43,30 @@ export default function Me() {
   const [pwdOpen, setPwdOpen] = useState(false);
   const [oldPwd, setOldPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
+  const [listTab, setListTab] = useState<'mine' | 'handled'>('mine');
+  const [saving, setSaving] = useState(false);
+  const loadCtrlRef = useRef<AbortController | null>(null);
 
-  const load = () => api<MeData>('/api/me').then((d) => (setMe(d), setName(d.nickname))).catch((e) => toast(e.message));
+  const load = useCallback(() => {
+    loadCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    loadCtrlRef.current = ctrl;
+    api<MeData>('/api/me', { signal: ctrl.signal })
+      .then((d) => {
+        if (!ctrl.signal.aborted) {
+          setMe(d);
+          setName(d.nickname);
+        }
+      })
+      .catch((e) => {
+        if (!ctrl.signal.aborted) toast(e.message);
+      });
+  }, [toast]);
   useEffect(() => {
     if (loggedIn) load();
     else setMe(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loggedIn, isGuest]);
+    return () => loadCtrlRef.current?.abort();
+  }, [loggedIn, isGuest, load]);
 
   if (!loggedIn) {
     return (
@@ -92,7 +112,9 @@ export default function Me() {
 
   async function savePwd(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     if (newPwd.length < 6) return toast('密码至少 6 位');
+    setSaving(true);
     try {
       await api('/api/me/password', { method: 'POST', json: { oldPassword: oldPwd, newPassword: newPwd } });
       markHasPassword();
@@ -103,6 +125,8 @@ export default function Me() {
       load();
     } catch (err) {
       toast((err as Error).message);
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -114,6 +138,8 @@ export default function Me() {
             className="flex gap-2"
             onSubmit={async (e) => {
               e.preventDefault();
+              if (saving) return;
+              setSaving(true);
               try {
                 await api('/api/me', { method: 'PATCH', json: { nickname: name } });
                 setNickname(name.trim());
@@ -122,11 +148,13 @@ export default function Me() {
                 load();
               } catch (err) {
                 toast((err as Error).message);
+              } finally {
+                setSaving(false);
               }
             }}
           >
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={16} className="flex-1 rounded-xl bg-white px-3 py-2 text-[15px] text-ink outline-none" aria-label="昵称" autoFocus />
-            <button className="rounded-xl bg-white/20 px-4 text-[14px] font-medium">保存</button>
+            <button disabled={saving} className="rounded-xl bg-white/20 px-4 text-[14px] font-medium disabled:opacity-50">保存</button>
           </form>
         ) : (
           <div className="flex items-center justify-between gap-2">
@@ -197,16 +225,64 @@ export default function Me() {
           )
         )}
 
-        <section className="grid grid-cols-3 gap-2 rounded-2xl border border-slate-200/70 bg-white p-4 text-center shadow-xs">
+        <section className="grid grid-cols-4 gap-1.5 rounded-2xl border border-slate-200/70 bg-white p-4 text-center shadow-xs">
           <Stat n={stats.issues} label="标记问题" />
+          <Stat n={stats.handled ?? 0} label="参与处理" />
           <Stat n={stats.confirmed} label="获得确认" />
           <Stat n={stats.fixed} label="推动整改" />
+        </section>
+
+        <section className="grid grid-cols-1 gap-2">
+          <Link
+            to="/tasks"
+            className="flex items-center gap-3 rounded-2xl border border-brand/20 bg-white px-4 py-3.5 shadow-xs active:bg-slate-50"
+          >
+            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand">
+              <Wrench className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[14px] font-bold text-slate-900">问题处理台 & 顺手确认通行</p>
+              <p className="text-[12px] text-slate-500">认领待处理路障、帮视障朋友确认「现在可以走了」</p>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+          </Link>
+          {me.role === 'admin' && (
+            <Link
+              to="/admin"
+              className="flex items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3 shadow-xs active:bg-amber-50"
+            >
+              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-amber-100 text-amber-700">
+                <ClipboardCheck className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[14px] font-bold text-slate-900">管理员处置工作台</p>
+                <p className="text-[12px] text-amber-800/80">统一受理问题、上传整改凭证、管理用户与权限</p>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-amber-700" />
+            </Link>
+          )}
         </section>
 
         {!me.isGuest && (
           <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xs">
             <p className="text-[14px] leading-relaxed text-slate-600">
-              你标记的问题已获得 <b className="text-brand">{stats.confirmed}</b> 次确认，其中 <b className="text-emerald-600">{stats.fixed}</b> 处已经整改。每一次记录都在帮出行不便的朋友少走弯路。
+              {stats.issues > 0 ? (
+                <>
+                  你标记的问题已获得 <b className="text-brand">{stats.confirmed}</b> 次确认，推动 <b className="text-emerald-600">{stats.fixed}</b> 处整改
+                  {(stats.handled ?? 0) > 0 && (
+                    <>
+                      ，并参与处理与确认了 <b className="text-teal-600">{stats.handled}</b> 处路障
+                    </>
+                  )}
+                  。每一次顺手记录都在帮出行不便的朋友少走弯路。
+                </>
+              ) : (stats.handled ?? 0) > 0 ? (
+                <>
+                  你已顺手参与处理与确认了 <b className="text-teal-600">{stats.handled}</b> 处无障碍问题。每一次顺手确认都在帮准备出门的视障朋友少走弯路。
+                </>
+              ) : (
+                <>每一次随手拍或顺手确认「现在可以走了」，都在帮出行不便的朋友少走弯路。</>
+              )}
             </p>
             <button
               onClick={() => setPoster(true)}
@@ -340,28 +416,78 @@ export default function Me() {
                 placeholder="新密码（至少 6 位）"
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-[14px] outline-none focus:border-brand"
               />
-              <button className="w-full rounded-lg bg-brand py-2 text-[14px] font-semibold text-white">确认保存密码</button>
+              <button disabled={saving} className="w-full rounded-lg bg-brand py-2 text-[14px] font-semibold text-white disabled:opacity-50">确认保存密码</button>
             </form>
           )}
         </section>
 
         <section>
-          <h2 className="mb-2 px-1 text-[14px] font-semibold text-slate-700">我的标记（{me.issues.length}）</h2>
-          <div className="space-y-2.5">
-            {me.issues.length === 0 && (
-              <p className="rounded-2xl border border-slate-200/70 bg-white p-6 text-center text-[13px] text-slate-400">还没有标记，去随手拍下第一处吧</p>
-            )}
-            {me.issues.map((i) => (
-              <div key={i.id} className="cv-issue-card">
-                <IssueCard issue={i} />
-              </div>
-            ))}
+          <div className="mb-2.5 flex items-center gap-2 px-1" role="tablist" aria-label="我的记录列表切换">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={listTab === 'mine'}
+              onClick={() => setListTab('mine')}
+              className={`rounded-full px-3 py-1 text-[13px] font-semibold transition ${
+                listTab === 'mine' ? 'bg-brand text-white shadow-2xs' : 'bg-white text-slate-600 ring-1 ring-slate-200'
+              }`}
+            >
+              我的标记（{me.issues.length}）
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={listTab === 'handled'}
+              onClick={() => setListTab('handled')}
+              className={`rounded-full px-3 py-1 text-[13px] font-semibold transition ${
+                listTab === 'handled' ? 'bg-brand text-white shadow-2xs' : 'bg-white text-slate-600 ring-1 ring-slate-200'
+              }`}
+            >
+              我参与处理（{me.handledIssues?.length ?? 0}）
+            </button>
           </div>
+          {listTab === 'mine' ? (
+            <div className="space-y-2.5">
+              {me.issues.length === 0 && (
+                <p className="rounded-2xl border border-slate-200/70 bg-white p-6 text-center text-[13px] text-slate-400">还没有标记，去随手拍下第一处吧</p>
+              )}
+              {me.issues.map((i) => (
+                <div key={i.id} className="cv-issue-card">
+                  <IssueCard issue={i} />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {(!me.handledIssues || me.handledIssues.length === 0) && (
+                <div className="rounded-2xl border border-slate-200/70 bg-white p-6 text-center text-[13px] text-slate-400">
+                  <p>还没有处理或顺手确认记录</p>
+                  <Link to="/tasks" className="mt-2 inline-block font-semibold text-brand">
+                    去问题处理台认领或顺手确认 →
+                  </Link>
+                </div>
+              )}
+              {me.handledIssues?.map((i) => (
+                <div key={i.id} className="cv-issue-card">
+                  <IssueCard issue={i} />
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       </div>
       {poster && (
         <Suspense fallback={null}>
-          <Poster nickname={me.nickname} seq={me.seq} level={level.name} issues={stats.issues} confirmed={stats.confirmed} fixed={stats.fixed} onClose={() => setPoster(false)} />
+          <Poster
+            nickname={me.nickname}
+            seq={me.seq}
+            level={level.name}
+            issues={stats.issues}
+            handled={stats.handled ?? 0}
+            confirmed={stats.confirmed}
+            fixed={stats.fixed}
+            onClose={() => setPoster(false)}
+          />
         </Suspense>
       )}
     </div>

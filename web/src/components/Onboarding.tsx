@@ -1,6 +1,7 @@
 import { Compass, Lock, ShieldCheck, Sparkles, User, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useApp, type AuthModalMode } from '../lib/store';
+import { useModalDismiss } from '../lib/useModalDismiss';
 
 /** 登录 / 注册 / 游客转正弹窗：支持一键免注册游客体验，并随时升级为正式账号保留全部记录与积分 */
 export default function Onboarding() {
@@ -18,15 +19,7 @@ export default function Onboarding() {
     }
   }, [authModal]);
 
-  useEffect(() => {
-    if (!authModal) return;
-    const onBack = (e: Event) => {
-      e.preventDefault();
-      closeAuth();
-    };
-    window.addEventListener('shunlu:back', onBack);
-    return () => window.removeEventListener('shunlu:back', onBack);
-  }, [authModal, closeAuth]);
+  useModalDismiss(!!authModal, closeAuth);
 
   if (!authModal) return null;
 

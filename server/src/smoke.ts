@@ -37,7 +37,9 @@ const nameA = `Alice_${tag}`;
 const nameB = `Bob_${tag}`;
 const nameC = `Carol_${tag}`;
 
-// 1. 注册 + 重名拦截（含大小写不敏感）
+// 1. 注册 + 重名拦截（含大小写不敏感与系统保留名称拦截）
+const reservedReg = await rawCall('/api/auth/register', { method: 'POST', json: { nickname: '顺路管理员', password: 'pass1234' } });
+assert.equal(reservedReg.status, 400, '系统保留名称不得被普通用户注册');
 const uA = await ok('/api/auth/register', { method: 'POST', json: { nickname: nameA, password: 'pass1234' } });
 const dup = await rawCall('/api/auth/register', { method: 'POST', json: { nickname: nameA.toLowerCase(), password: 'pass9999' } });
 assert.equal(dup.status, 409, '重名注册必须返回 409');
@@ -336,9 +338,341 @@ const routeTooFar = await rawCall('/api/route/check', {
 });
 assert.equal(routeTooFar.status, 400, '超 30 公里跨城路线应返回 400 提示');
 
+// 12. 顺手确认「现在可以走了」+ 问题处理闭环（认领→处理中→AI验真办结→复发重开）+ 待回看聚合清单
+const ptMid = baseRoute.polyline[Math.floor(baseRoute.polyline.length * 0.5)] || pt1;
+token = uA.token;
+const hDraft = await ok('/api/analyze', { method: 'POST', body: form({ image: new Blob([img], { type: 'image/jpeg' }) }) });
+const hIssue = await ok('/api/issues', {
+  method: 'POST',
+  body: form({
+    draftId: hDraft.draftId,
+    lat: String(ptMid.lat),
+    lng: String(ptMid.lng),
+    address: '北京市朝阳区顺手确认测试路段',
+    city: '北京市',
+    district: '朝阳区',
+    category: '盲道被占用',
+    title: '共享单车占压盲道待处理',
+  }),
+});
+
+// 12.1 游客免拍照 1 秒确认「现在可以走了」（附附近坐标，自动识别现场距离 + 防重复冷却）
+token = '';
+const quickGuest = await ok('/api/auth/guest', { method: 'POST' });
+token = quickGuest.token;
+const passRes = await ok(`/api/issues/${hIssue.id}/passability`, {
+  method: 'POST',
+  json: { status: 'passable', note: '单车已移开，现在可以走了', lat: ptMid.lat + 0.0005, lng: ptMid.lng },
+});
+assert.equal(passRes.passStatus, 'passable');
+assert.equal(passRes.passNearby, true, '500 米内确认必须标记 passNearby = true');
+assert.equal(passRes.passIsGuest, true, 'passability 响应必须返回 passIsGuest 供前端路线安全校验');
+assert.ok(passRes.passDistance > 0 && passRes.passDistance <= 120, `passDistance=${passRes.passDistance}`);
+
+const dupPass = await rawCall(`/api/issues/${hIssue.id}/passability`, {
+  method: 'POST',
+  json: { status: 'passable' },
+});
+assert.equal(dupPass.status, 429, '10 分钟内同用户重复提交相同通行结论应拦截');
+
+const flipPass = await rawCall(`/api/issues/${hIssue.id}/passability`, {
+  method: 'POST',
+  json: { status: 'blocked' },
+});
+assert.equal(flipPass.status, 429, '10 分钟内反复切换 passable/blocked 刷分也必须拦截');
+
+const badCoords = await rawCall('/api/issues/nearby?lat=999&lng=116.4');
+assert.equal(badCoords.status, 400, '越界经纬度必须返回 400');
+
+// 12.2 查沿途顺不顺应把路人刚确认的「现在可以走了」播报给视障朋友
+const routeWithPass = await ok('/api/route/check', {
+  method: 'POST',
+  json: {
+    from: { lat: 39.9300, lng: 116.4200 },
+    to: { lat: 39.9390, lng: 116.4200 },
+    profile: 'blind',
+    bufferMeters: 55,
+  },
+});
+assert.ok(String(routeWithPass.speechText).includes('现在可以走了'), '沿途语音播报应包含路人刚确认的实时通行提示');
+
+// 12.3 游客也可体验认领处理，状态流转至 processing
+const claimRes = await ok(`/api/issues/${hIssue.id}/handle`, {
+  method: 'POST',
+  json: { action: 'claim', roleLabel: '高校志愿者', note: '已联系校门口物业共同清理' },
+});
+assert.equal(claimRes.status, 'processing', '认领处理后状态应变为 processing');
+
+const actionable = await ok(`/api/issues/actionable?lat=${pt1.lat}&lng=${pt1.lng}&status=processing`);
+assert.ok(actionable.counts.processing >= 1, 'actionable 统计应包含处理中计数');
+assert.ok(actionable.items.some((x: any) => x.id === hIssue.id && x.status === 'processing'), '处理台应查到处理中任务');
+
+// 12.4 正式用户上传处理后现场照办结：AI 验真通过 -> fixed 且同步 passStatus = passable
+token = uB.token;
+const resolveRes = await ok(`/api/issues/${hIssue.id}/handle`, {
+  method: 'POST',
+  body: form({
+    action: 'resolve',
+    roleLabel: '校园后勤·物业',
+    note: '已将占道单车清理完毕并画线规范停放',
+    photo: new Blob([cleanImg], { type: 'image/jpeg' }),
+  }),
+});
+assert.equal(resolveRes.status, 'fixed', '正式用户处理完成并 AI 验真通过应结案为 fixed');
+assert.equal(resolveRes.aiVerifiedFixed, true);
+const handledDetail = await ok(`/api/issues/${hIssue.id}`);
+assert.equal(handledDetail.handlerRole, '校园后勤·物业');
+assert.equal(handledDetail.passStatus, 'passable');
+assert.equal(handledDetail.passNearby, false, '非现场定位办结后不得残留上次路人的 passNearby 标记');
+assert.equal(handledDetail.passDistance, null, '非现场定位办结后不得残留上次路人的 passDistance');
+assert.ok(handledDetail.resolvedAt, '已整改记录必须写入 resolvedAt');
+assert.ok(handledDetail.updates.some((u: any) => u.type === 'passable' && u.nearby === true), '时间线应记录附近通行确认');
+assert.ok(handledDetail.updates.some((u: any) => u.type === 'claimed' && u.roleLabel === '高校志愿者'), '时间线应记录认领处理');
+
+// 12.5 个人页应统计参与处理次数、解锁「顺手解困」勋章并返回 handledIssues（口径严格一致）
+const meB = await ok('/api/me');
+assert.equal(meB.stats.handled, meB.handledIssues.length, '参与处理计数必须与 handledIssues 列表长度一致');
+assert.equal(meB.badges.some((b: any) => b.id === 'handler' && b.got === true), true, '应解锁顺手解困勋章');
+assert.ok(meB.handledIssues.some((x: any) => x.id === hIssue.id), '我的参与处理列表应包含该问题');
+
+// 12.6 访客不能直接重开；非发布者无图重开 AI 核验点位被拦截；附现场照或原发布者可重开
+token = quickGuest.token;
+const guestReopen = await rawCall(`/api/issues/${hIssue.id}/handle`, {
+  method: 'POST',
+  json: { action: 'reopen', note: '访客尝试重开' },
+});
+assert.equal(guestReopen.status, 403, '访客不得直接重开已整改记录');
+
+token = uB.token;
+const noPhotoReopen = await rawCall(`/api/issues/${hIssue.id}/handle`, {
+  method: 'POST',
+  json: { action: 'reopen', note: '次日早高峰单车再次占压盲道' },
+});
+assert.equal(noPhotoReopen.status, 400, '非发布者无图重开 AI 核验已整改点位必须被拦截');
+
+const formalReopen = await ok(`/api/issues/${hIssue.id}/handle`, {
+  method: 'POST',
+  body: form({ action: 'reopen', note: '次日早高峰单车再次占压盲道', photo: new Blob([img], { type: 'image/jpeg' }) }),
+});
+assert.equal(formalReopen.status, 'pending', '附现场照重开后应回到 pending');
+const reopenedDetail = await ok(`/api/issues/${hIssue.id}`);
+assert.equal(reopenedDetail.passStatus, 'blocked', '重开后实时通行状态应置为 blocked');
+assert.equal(reopenedDetail.aiVerifiedFixed, false, '重开后应清除旧的 AI 核验已整改标记');
+
+// 12.6.1 回归验证 P0-2：重开后第 2 轮上传未变化的模糊同图（AI 返回 uncertain），不得复用第 1 轮历史记录自动结案或误打 AI 核验标记
+token = uC.token;
+const cycle2Uncertain = await ok(`/api/issues/${hIssue.id}/updates`, {
+  method: 'POST',
+  body: form({ type: 'fixed', photo: new Blob([img], { type: 'image/jpeg' }) }),
+});
+assert.notEqual(cycle2Uncertain.status, 'fixed', '重开后单人上传 AI 不确定图不得复用旧轮次记录直接结案');
+assert.equal(cycle2Uncertain.aiVerifiedFixed, false, '重开后不得残留或误打 AI 核验已整改标记');
+
+// 12.7 管理后台处置接口（当设置了 SMOKE_ADMIN_PASSWORD 时验证工单受理、时间线展示自定义经办人、及改出 fixed 清除 AI 徽章）
+if (process.env.SMOKE_ADMIN_PASSWORD) {
+  const adminLogin = await ok('/api/admin/login', {
+    method: 'POST',
+    json: { password: process.env.SMOKE_ADMIN_PASSWORD },
+  });
+  const adminHeaders = { 'x-admin-token': adminLogin.token };
+  const adminHandleRes = await fetch(`${BASE}/api/admin/issues/${hIssue.id}/handle`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: form({
+      status: 'processing',
+      handlerRole: '校园后勤·物业',
+      handlerName: '后勤维修班-张师傅',
+      note: '后台已派单，预计两小时内清理完毕',
+      photo: new Blob([cleanImg], { type: 'image/jpeg' }),
+    }),
+  });
+  assert.equal(adminHandleRes.status, 200, '管理后台处置接口应返回 200');
+  const afterAdmin = await ok(`/api/issues/${hIssue.id}`);
+  assert.equal(afterAdmin.status, 'processing');
+  assert.equal(afterAdmin.handlerName, '后勤维修班-张师傅');
+  assert.ok(
+    afterAdmin.updates.some(
+      (u: any) => u.type === 'processing' && u.nickname === '后勤维修班-张师傅' && u.note.includes('后台已派单') && !!u.photo,
+    ),
+    '管理后台处置记录、自定义经办人与照片应同步写入前台时间线',
+  );
+  // 验证管理员把 AI 核验已整改点位退回未整改状态时必须清除 aiVerifiedFixed 并写入 reopened 边界（P0-4）
+  const adminRevert = await fetch(`${BASE}/api/admin/issues/${dupIssue.id}`, {
+    method: 'PATCH',
+    headers: { ...adminHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({ status: 'processing', note: '现场复核需返工处理' }),
+  });
+  assert.equal(adminRevert.status, 200);
+  const revertedDup = await ok(`/api/issues/${dupIssue.id}`);
+  assert.equal(revertedDup.status, 'processing');
+  assert.equal(revertedDup.reportedAt, null, '管理员从 fixed 切至 processing 时必须清空旧轮次 reportedAt');
+  assert.equal(revertedDup.aiVerifiedFixed, false, '管理员退回未整改状态时必须清除 aiVerifiedFixed');
+  assert.ok(
+    revertedDup.updates.some((u: any) => u.type === 'reopened'),
+    '管理员将 fixed 改为非 fixed 时必须写入 reopened 轮次边界',
+  );
+  // 管理员从 processing 回退到 pending 时必须清空 reportedAt 与 handler_*，并写入 reopened 而非 processing
+  const adminResetPending = await fetch(`${BASE}/api/admin/issues/${dupIssue.id}`, {
+    method: 'PATCH',
+    headers: { ...adminHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({ status: 'pending', note: '重置回待反映重新派单' }),
+  });
+  assert.equal(adminResetPending.status, 200);
+  const resetDup = await ok(`/api/issues/${dupIssue.id}`);
+  assert.equal(resetDup.status, 'pending');
+  assert.equal(resetDup.reportedAt, null, '管理员退回 pending 必须清空 reportedAt');
+  assert.equal(resetDup.handlerName, '', '管理员退回 pending 必须清空残留 handlerName');
+  assert.equal(resetDup.updates.at(-1)?.type, 'reopened', '非 fixed 回退 pending 应记录 reopened 而非 processing');
+  // 管理员直接结案时必须暴露 isAdminResolved = true，供前端重开守卫对齐后端规则
+  const adminClose = await fetch(`${BASE}/api/admin/issues/${dupIssue.id}/handle`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: form({ status: 'fixed', handlerRole: '平台管理员', handlerName: '顺路管理员', note: '后台核实办结' }),
+  });
+  assert.equal(adminClose.status, 200);
+  const closedByAdmin = await ok(`/api/issues/${dupIssue.id}`);
+  assert.equal(closedByAdmin.isAdminResolved, true, '管理员办结后必须暴露 isAdminResolved = true');
+  // 再退回 processing 测试旧轮次不可自动结案
+  await fetch(`${BASE}/api/admin/issues/${dupIssue.id}`, {
+    method: 'PATCH',
+    headers: { ...adminHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({ status: 'processing', note: '再次退回测试轮次隔离' }),
+  });
+  // 退回后单人上传 AI 不确定图，不得复用旧轮次自动结案
+  token = uC.token;
+  const afterAdminRevertCheck = await ok(`/api/issues/${dupIssue.id}/updates`, {
+    method: 'POST',
+    body: form({ type: 'fixed', photo: new Blob([img], { type: 'image/jpeg' }) }),
+  });
+  assert.notEqual(afterAdminRevertCheck.status, 'fixed', '管理员退回后不得复用旧轮次记录单人自动结案');
+
+  // 验证 system_admin 不可通过后台用户管理被篡改或重置密码
+  const patchSys = await fetch(`${BASE}/api/admin/users/system_admin`, {
+    method: 'PATCH',
+    headers: { ...adminHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({ role: 'user' }),
+  });
+  assert.equal(patchSys.status, 403, '不得通过后台接口修改 system_admin 账号');
+  const resetSys = await fetch(`${BASE}/api/admin/users/system_admin/reset-password`, {
+    method: 'POST',
+    headers: { ...adminHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({ password: 'hacked-password-123' }),
+  });
+  assert.equal(resetSys.status, 403, '不得通过后台接口重置 system_admin 密码');
+}
+
+// 12.8 Round 2 安全与一致性回归测试
+// (1) system_admin 静态 token 绝不可换取会话或访问接口，且不可密码登录
+const sysMe = await fetch(`${BASE}/api/me`, { headers: { 'x-user-token': '__system_admin__' } });
+assert.equal(sysMe.status, 401, '__system_admin__ 绝不得通过 x-user-token 登录');
+const sysAdminList = await fetch(`${BASE}/api/admin/issues`, { headers: { 'x-user-token': '__system_admin__' } });
+assert.equal(sysAdminList.status, 401, '__system_admin__ 绝不得绕过管理员认证');
+const sysLogin = await rawCall('/api/auth/login', {
+  method: 'POST',
+  json: { nickname: '顺路管理员', password: 'any-password-123' },
+});
+assert.equal(sysLogin.status, 401, '顺路管理员系统账号不得允许密码登录');
+
+// (2) 越界经纬度在 geocode 返回 400
+const badGeocode = await rawCall('/api/geocode?lat=999&lng=116.4');
+assert.equal(badGeocode.status, 400, 'geocode 越界经纬度必须返回 400');
+
+// (3) 同一 draftId 不可被重复提交创建两条记录
+token = uA.token;
+const reuseDraft = await rawCall('/api/issues', {
+  method: 'POST',
+  body: form({
+    draftId: hDraft.draftId,
+    lat: String(ptMid.lat),
+    lng: String(ptMid.lng),
+    address: '重复草稿提交测试',
+    city: '北京市',
+    district: '朝阳区',
+    category: '盲道被占用',
+    title: '不应重复创建',
+  }),
+});
+assert.ok(reuseDraft.status === 400 || reuseDraft.status === 404, `重复使用已消费草稿应被拦截，实际 ${reuseDraft.status}`);
+
+// (4) reported 类型更新忽略附带照片，不落盘不展示
+const reportedWithPhoto = await ok(`/api/issues/${rIssue1.id}/updates`, {
+  method: 'POST',
+  body: form({ type: 'reported', note: '已拨打 12345 反映', photo: new Blob([img], { type: 'image/jpeg' }) }),
+});
+assert.equal(reportedWithPhoto.status, 'reported');
+const rIssue1Detail = await ok(`/api/issues/${rIssue1.id}`);
+const latestReportedUpd = rIssue1Detail.updates.find((u: any) => u.type === 'reported' && u.note === '已拨打 12345 反映');
+assert.ok(latestReportedUpd, '应写入 reported 时间线记录');
+assert.equal(latestReportedUpd.photo || '', '', 'reported 进度更新不得保存未审查照片');
+
+// (5) 现场路人刚报「仍挡道」(<2h)时，远程未定位访客不得覆盖为「现在可以走了」
+token = uB.token;
+await ok(`/api/issues/${rIssue1.id}/passability`, {
+  method: 'POST',
+  json: { status: 'blocked', note: '现场确认仍被单车占压', lat: pt1.lat + 0.0003, lng: pt1.lng },
+});
+token = '';
+const remoteGuest = await ok('/api/auth/guest', { method: 'POST' });
+token = remoteGuest.token;
+const spoofPass = await rawCall(`/api/issues/${rIssue1.id}/passability`, {
+  method: 'POST',
+  json: { status: 'passable', note: '远程乱点可以走了' },
+});
+assert.equal(spoofPass.status, 400, '现场刚确认仍挡道时，远程未定位访客不得直接覆盖为可通行');
+
+// (5.1) 正式用户拍照复查「还是老样子」(pass_nearby = 0) 后，远程未定位访客同样不得在 2 小时内覆盖为可通行
+token = uB.token;
+await ok(`/api/issues/${rIssue2.id}/updates`, {
+  method: 'POST',
+  body: form({ type: 'recheck', note: '现场拍照复查仍破损', photo: new Blob([img], { type: 'image/jpeg' }) }),
+});
+token = remoteGuest.token;
+const spoofPhotoBlocked = await rawCall(`/api/issues/${rIssue2.id}/passability`, {
+  method: 'POST',
+  json: { status: 'passable', note: '远程乱点可以走了' },
+});
+assert.equal(spoofPhotoBlocked.status, 400, '正式用户刚拍照复查仍挡道时，远程未定位访客不得直接覆盖为可通行');
+
+// (6) 改名后 pass_by 随 pass_user_id 联动更新，不残留旧昵称
+token = uB.token;
+const renamedNick = `市民B_${Date.now().toString().slice(-4)}`;
+await ok('/api/me', { method: 'PATCH', json: { nickname: renamedNick } });
+const rIssue1AfterRename = await ok(`/api/issues/${rIssue1.id}`);
+assert.equal(rIssue1AfterRename.passBy, renamedNick, '用户改名后最近通行确认人昵称应随 pass_user_id 联动更新');
+
+// (7) 对已整改(fixed)点位点击冗余的「现在可以走了」应返回 400 引导
+token = uA.token;
+const fixedTargetDraft = await ok('/api/analyze', { method: 'POST', body: form({ image: new Blob([img], { type: 'image/jpeg' }) }) });
+const fixedTarget = await ok('/api/issues', {
+  method: 'POST',
+  body: form({
+    draftId: fixedTargetDraft.draftId,
+    lat: String(pt2.lat + 0.001),
+    lng: String(pt2.lng),
+    address: '已整改防误点测试点',
+    city: '北京市',
+    district: '朝阳区',
+    category: '盲道被占用',
+    title: '已整改防误点测试',
+  }),
+});
+await ok(`/api/issues/${fixedTarget.id}/updates`, {
+  method: 'POST',
+  body: form({ type: 'fixed', photo: new Blob([cleanImg], { type: 'image/jpeg' }) }),
+});
+token = uC.token;
+const redundantPass = await rawCall(`/api/issues/${fixedTarget.id}/passability`, {
+  method: 'POST',
+  json: { status: 'passable' },
+});
+assert.equal(redundantPass.status, 400, '对已整改记录重复点「现在可以走了」应返回 400 提示');
+
 // 清理新增测试点位
+token = uA.token;
 await ok(`/api/issues/${dupIssue.id}`, { method: 'DELETE' });
 await ok(`/api/issues/${rIssue1.id}`, { method: 'DELETE' });
 await ok(`/api/issues/${rIssue2.id}`, { method: 'DELETE' });
+await ok(`/api/issues/${hIssue.id}`, { method: 'DELETE' });
+await ok(`/api/issues/${fixedTarget.id}`, { method: 'DELETE' });
 
-console.log('✅ 权限控制、防重复、AI 前后对比验真、出门前查顺路与游客分层权限全链路测试全部通过！');
+console.log('✅ 权限控制、防重复、AI 前后对比验真、出门前查顺路、顺手确认通行与问题处理全闭环测试全部通过！');

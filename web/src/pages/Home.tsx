@@ -1,13 +1,16 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import IssueListView from '../components/home/IssueListView';
 import { ClusterSheet, IssuePreviewCard, MapLegendAndLocate, MapTopBar, type HomeStats } from '../components/home/MapOverlays';
 import MapSearchPanel from '../components/home/MapSearchPanel';
+import QuickConfirmDrawer from '../components/home/QuickConfirmDrawer';
 import RouteCheckSheet from '../components/home/RouteCheckSheet';
 import MapView, { type RouteMapOverlay } from '../components/MapView';
-import { api, type Issue } from '../lib/api';
+import { api, type ActionableResponse, type Issue } from '../lib/api';
 import { DEFAULT_CENTER, distanceMeters } from '../lib/geo';
 import { recomputeRouteForProfile, type MobilityProfile, type RouteCheckResult, type RoutePoint } from '../lib/route';
 import { useApp } from '../lib/store';
+import { useQuickPassability } from '../lib/useQuickPassability';
 
 function matchesQuery(i: Issue, kw: string) {
   const q = kw.trim().toLowerCase();
@@ -32,8 +35,12 @@ type RouteSession = {
 
 export default function Home() {
   const { config, userGeo, refreshGeo, toast } = useApp();
+  const submitPassability = useQuickPassability();
+  const nav = useNavigate();
   const [issues, setIssues] = useState<Issue[]>([]);
   const [stats, setStats] = useState<HomeStats | null>(null);
+  const [actionable, setActionable] = useState<ActionableResponse | null>(null);
+  const [quickConfirmOpen, setQuickConfirmOpen] = useState(false);
   const [category, setCategory] = useState('');
   const [sortBy, setSortBy] = useState<'latest' | 'nearest'>('latest');
   const [view, setView] = useState<'map' | 'list'>('map');
@@ -48,6 +55,12 @@ export default function Home() {
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeSession, setRouteSession] = useState<RouteSession | null>(null);
   const autoCenteredRef = useRef(false);
+  const routeCtrlRef = useRef<AbortController | null>(null);
+  const actionableCtrlRef = useRef<AbortController | null>(null);
+  const routeSessionRef = useRef<RouteSession | null>(null);
+  routeSessionRef.current = routeSession;
+  const profileRef = useRef<MobilityProfile>(profile);
+  profileRef.current = profile;
 
   const [center, setCenter] = useState(() => {
     if (userGeo) return { lat: userGeo.lat, lng: userGeo.lng };
@@ -59,15 +72,141 @@ export default function Home() {
     }
   });
 
-  // 并行拉取点位列表与统计概览（async-parallel）
+  const fetchActionable = useCallback(
+    (signal?: AbortSignal) => {
+      let ctrl: AbortController | null = null;
+      if (!signal) {
+        actionableCtrlRef.current?.abort();
+        ctrl = new AbortController();
+        actionableCtrlRef.current = ctrl;
+      }
+      const activeSignal = signal || ctrl!.signal;
+      const q = new URLSearchParams({ limit: '15' });
+      if (userGeo) {
+        q.set('lat', String(userGeo.lat));
+        q.set('lng', String(userGeo.lng));
+      }
+      return api<ActionableResponse>(`/api/issues/actionable?${q}`, { signal: activeSignal })
+        .then(setActionable)
+        .catch(() => {});
+    },
+    [userGeo?.lat, userGeo?.lng],
+  );
+
+  // 首次挂载并行拉取全量点位列表与统计概览（不因定位更新重复下载全量点位）
   useEffect(() => {
     const ctrl = new AbortController();
     Promise.all([
       api<Issue[]>('/api/issues', { signal: ctrl.signal }).then(setIssues).catch((e) => !ctrl.signal.aborted && toast(e.message)),
       api<HomeStats>('/api/stats', { signal: ctrl.signal }).then(setStats).catch(() => {}),
     ]);
-    return () => ctrl.abort();
+    return () => {
+      ctrl.abort();
+      routeCtrlRef.current?.abort();
+      actionableCtrlRef.current?.abort();
+    };
   }, [toast]);
+
+  // 定位变化时仅按需刷新轻量的附近待确认清单
+  useEffect(() => {
+    const ctrl = new AbortController();
+    fetchActionable(ctrl.signal);
+    return () => ctrl.abort();
+  }, [fetchActionable]);
+
+  const checkRoute = useCallback(
+    async (origin: RoutePoint, destination: RoutePoint, nextProfile: MobilityProfile) => {
+      routeCtrlRef.current?.abort();
+      const ctrl = new AbortController();
+      routeCtrlRef.current = ctrl;
+      setRouteLoading(true);
+      setProfile(nextProfile);
+      try {
+        const res = await api<RouteCheckResult>('/api/route/check', {
+          method: 'POST',
+          signal: ctrl.signal,
+          json: {
+            from: { lat: origin.lat, lng: origin.lng },
+            to: { lat: destination.lat, lng: destination.lng },
+            profile: nextProfile,
+          },
+        });
+        if (ctrl.signal.aborted) return;
+        setRouteSession({
+          id: `${origin.lat.toFixed(4)},${origin.lng.toFixed(4)}->${destination.lat.toFixed(4)},${destination.lng.toFixed(4)}:${Date.now()}`,
+          origin,
+          destination,
+          raw: res,
+        });
+        setSearchMode(null);
+        setQuickConfirmOpen(false);
+        setSelectedId(null);
+        setClusterIssues(null);
+        setQuery('');
+      } catch (e) {
+        if (!ctrl.signal.aborted) toast((e as Error).message);
+      } finally {
+        if (routeCtrlRef.current === ctrl) setRouteLoading(false);
+      }
+    },
+    [toast],
+  );
+
+  const handleQuickPassability = useCallback(
+    async (issueId: string, status: 'passable' | 'blocked') => {
+      const r = await submitPassability(issueId, status);
+      if (!r) return;
+      setIssues((prev) =>
+        prev.map((it) =>
+          it.id === issueId
+            ? {
+                ...it,
+                passStatus: r.passStatus,
+                passAt: r.passAt,
+                passBy: r.passBy,
+                passNearby: r.passNearby,
+                passIsGuest: r.passIsGuest,
+                passDistance: r.passDistance,
+                passNote: r.passNote ?? '',
+              }
+            : it,
+        ),
+      );
+      // 同步更新沿途排查路线：若命中合并路障（reportCount > 1）且标为可通行，则向服务端重算以维持保守安全策略
+      const curRoute = routeSessionRef.current;
+      if (curRoute) {
+        const hit = curRoute.raw.obstacles.find((o) => o.id === issueId);
+        if (hit && r.passStatus === 'passable' && (hit.reportCount || 1) > 1) {
+          checkRoute(curRoute.origin, curRoute.destination, profileRef.current);
+        } else if (hit) {
+          setRouteSession((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  raw: {
+                    ...prev.raw,
+                    obstacles: prev.raw.obstacles.map((obs) =>
+                      obs.id === issueId
+                        ? {
+                            ...obs,
+                            passStatus: r.passStatus,
+                            passAt: r.passAt,
+                            passBy: r.passBy,
+                            passNearby: r.passNearby,
+                            passIsGuest: r.passIsGuest,
+                          }
+                        : obs,
+                    ),
+                  },
+                }
+              : null,
+          );
+        }
+      }
+      fetchActionable();
+    },
+    [submitPassability, fetchActionable, checkRoute],
+  );
 
   useEffect(() => {
     if (userGeo) {
@@ -86,17 +225,34 @@ export default function Home() {
   }, [issues, userGeo]);
 
   useEffect(() => {
-    if (!selectedId && !clusterIssues && !searchMode && !routeSession) return;
-    const onBack = (e: Event) => {
-      e.preventDefault();
+    if (!selectedId && !clusterIssues && !searchMode && !routeSession && !quickConfirmOpen) return;
+    const dismissTop = () => {
       if (searchMode) setSearchMode(null);
+      else if (quickConfirmOpen) setQuickConfirmOpen(false);
       else if (selectedId) setSelectedId(null);
       else if (clusterIssues) setClusterIssues(null);
       else if (routeSession) setRouteSession(null);
     };
+    const onBack = (e: Event) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      dismissTop();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      dismissTop();
+    };
     window.addEventListener('shunlu:back', onBack);
-    return () => window.removeEventListener('shunlu:back', onBack);
-  }, [selectedId, clusterIssues, searchMode, routeSession]);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('shunlu:back', onBack);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [selectedId, clusterIssues, searchMode, routeSession, quickConfirmOpen]);
+
+  const closeQuickConfirm = useCallback(() => setQuickConfirmOpen(false), []);
 
   const locateMe = useCallback(async () => {
     const g = await refreshGeo(false);
@@ -113,55 +269,41 @@ export default function Home() {
     return { lat: g.lat, lng: g.lng, label: g.address || '我的位置' };
   }, [refreshGeo]);
 
-  const jumpToIssue = useCallback((item: Issue) => {
-    setCenter({ lat: item.lat, lng: item.lng });
-    setZoom(16);
-    setClusterIssues(null);
-    setSelectedId(item.id);
-    if (item.city) setFocusLabel(item.city);
-    setSearchMode(null);
-  }, []);
-
-  const jumpToPlace = useCallback((p: { title: string; city?: string; lat: number; lng: number }, nextZoom = 14) => {
-    setCenter({ lat: p.lat, lng: p.lng });
-    setZoom(nextZoom);
-    setClusterIssues(null);
-    setSelectedId(null);
-    setFocusLabel(p.city || p.title);
-    setQuery('');
-    setSearchMode(null);
-  }, []);
-
-  const checkRoute = useCallback(
-    async (origin: RoutePoint, destination: RoutePoint, nextProfile: MobilityProfile) => {
-      setRouteLoading(true);
-      setProfile(nextProfile);
-      try {
-        const res = await api<RouteCheckResult>('/api/route/check', {
-          method: 'POST',
-          json: {
-            from: { lat: origin.lat, lng: origin.lng },
-            to: { lat: destination.lat, lng: destination.lng },
-            profile: nextProfile,
-          },
-        });
-        setRouteSession({
-          id: `${origin.lat.toFixed(4)},${origin.lng.toFixed(4)}->${destination.lat.toFixed(4)},${destination.lng.toFixed(4)}:${Date.now()}`,
-          origin,
-          destination,
-          raw: res,
-        });
-        setSearchMode(null);
-        setSelectedId(null);
-        setClusterIssues(null);
-        setQuery('');
-      } catch (e) {
-        toast((e as Error).message);
-      } finally {
-        setRouteLoading(false);
+  const jumpToIssue = useCallback(
+    (item: Issue) => {
+      setSearchMode(null);
+      setQuickConfirmOpen(false);
+      setClusterIssues(null);
+      if (!config?.tmapKey) {
+        nav(`/issue/${item.id}`);
+        return;
       }
+      setView('map');
+      setCenter({ lat: item.lat, lng: item.lng });
+      setZoom(16);
+      setSelectedId(item.id);
+      if (item.city) setFocusLabel(item.city);
     },
-    [toast],
+    [config?.tmapKey, nav],
+  );
+
+  const jumpToPlace = useCallback(
+    (p: { title: string; city?: string; lat: number; lng: number }, nextZoom = 14) => {
+      setSearchMode(null);
+      setQuickConfirmOpen(false);
+      setClusterIssues(null);
+      setSelectedId(null);
+      if (!config?.tmapKey) {
+        setQuery(p.city || p.title);
+        return;
+      }
+      setView('map');
+      setCenter({ lat: p.lat, lng: p.lng });
+      setZoom(nextZoom);
+      setFocusLabel(p.city || p.title);
+      setQuery('');
+    },
+    [config?.tmapKey],
   );
 
   // 根据当前出行方式零延迟重算路线摘要、语音播报与重点路障优先级
@@ -224,14 +366,16 @@ export default function Home() {
 
   const handleSelectIssue = useCallback((id: string) => {
     setSearchMode(null);
+    setQuickConfirmOpen(false);
     setClusterIssues(null);
     setSelectedId(id);
   }, []);
 
   const handleSelectCluster = useCallback((list: Issue[]) => {
-    const rank: Record<Issue['status'], number> = { pending: 0, reported: 1, fixed: 2 };
+    const rank: Record<Issue['status'], number> = { pending: 0, reported: 1, processing: 2, fixed: 3 };
     const sorted = [...list].sort((a, b) => rank[a.status] - rank[b.status] || b.severity - a.severity || b.createdAt - a.createdAt);
     setSearchMode(null);
+    setQuickConfirmOpen(false);
     setSelectedId(null);
     setClusterIssues(sorted);
   }, []);
@@ -278,8 +422,14 @@ export default function Home() {
               category={category}
               categories={categories}
               routeActive={!!routeSession}
-              onOpenSearch={() => setSearchMode('search')}
-              onOpenRoute={() => setSearchMode('route')}
+              onOpenSearch={() => {
+                setQuickConfirmOpen(false);
+                setSearchMode('search');
+              }}
+              onOpenRoute={() => {
+                setQuickConfirmOpen(false);
+                setSearchMode('route');
+              }}
               onClearQuery={() => setQuery('')}
               onViewChange={setView}
               onCategoryChange={setCategory}
@@ -319,7 +469,25 @@ export default function Home() {
           </div>
         )}
 
-        {!selected && !clusterIssues && !activeRouteReport && <MapLegendAndLocate onLocate={locateMe} />}
+        {!selected && !clusterIssues && !activeRouteReport && !quickConfirmOpen && (
+          <MapLegendAndLocate
+            onLocate={locateMe}
+            needConfirmCount={actionable?.counts.needConfirm ?? 0}
+            processingCount={actionable?.counts.processing ?? stats?.processing ?? 0}
+            onOpenQuickConfirm={
+              (actionable?.needConfirm.length ?? 0) > 0 ? () => setQuickConfirmOpen(true) : undefined
+            }
+          />
+        )}
+
+        {!selected && !clusterIssues && !activeRouteReport && quickConfirmOpen && (
+          <QuickConfirmDrawer
+            items={actionable?.needConfirm || []}
+            counts={actionable?.counts || null}
+            onQuickPassability={handleQuickPassability}
+            onClose={closeQuickConfirm}
+          />
+        )}
 
         {!selected && !clusterIssues && routeSession && activeRouteReport && (
           <RouteCheckSheet
@@ -343,7 +511,14 @@ export default function Home() {
           <ClusterSheet items={clusterIssues} onClose={() => setClusterIssues(null)} />
         )}
 
-        {selected && <IssuePreviewCard issue={selected} onClose={() => setSelectedId(null)} />}
+        {selected && (
+          <IssuePreviewCard
+            key={selected.id}
+            issue={selected}
+            onClose={() => setSelectedId(null)}
+            onQuickPassability={handleQuickPassability}
+          />
+        )}
       </div>
     );
   }
@@ -414,6 +589,8 @@ export default function Home() {
         onOpenRoutePlanner={() => setSearchMode('route')}
         onProfileChange={setProfile}
         onClearRoute={() => setRouteSession(null)}
+        needConfirmCount={actionable?.counts.needConfirm ?? 0}
+        processingCount={actionable?.counts.processing ?? stats?.processing ?? 0}
       />
     </div>
   );

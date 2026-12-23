@@ -38,6 +38,7 @@ export function loadTMap(key: string): Promise<any> {
 function clusterPriorityStatus(items: Issue[]): Issue['status'] {
   if (items.some((i) => i.status === 'pending')) return 'pending';
   if (items.some((i) => i.status === 'reported')) return 'reported';
+  if (items.some((i) => i.status === 'processing')) return 'processing';
   return 'fixed';
 }
 

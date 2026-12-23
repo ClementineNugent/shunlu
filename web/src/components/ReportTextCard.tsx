@@ -8,12 +8,16 @@ export default function ReportTextCard({
   channel,
   onReported,
   reported,
+  fixed = false,
+  busy = false,
   previewMode = false,
 }: {
   text: string;
   channel: string;
   onReported?: () => void;
   reported?: boolean;
+  fixed?: boolean;
+  busy?: boolean;
   previewMode?: boolean;
 }) {
   const { profile, saveProfile, toast } = useApp();
@@ -109,11 +113,11 @@ export default function ReportTextCard({
       ) : (
         <button
           onClick={onReported}
-          disabled={reported}
+          disabled={busy || reported || fixed}
           className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-500 py-2.5 text-[14px] font-semibold text-white transition active:bg-amber-600 disabled:bg-slate-200 disabled:text-slate-500"
         >
-          {reported && <Check className="h-4 w-4" />}
-          {reported ? '已标记为“已反映”' : '我已向相关部门反映（积分 +5）'}
+          {(reported || fixed) && <Check className="h-4 w-4" />}
+          {fixed ? '该问题已整改完成，无需再反映' : reported ? '已标记为“已反映”' : '我已向相关部门反映（积分 +5）'}
         </button>
       )}
     </section>

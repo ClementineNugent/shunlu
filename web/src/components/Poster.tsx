@@ -5,10 +5,10 @@ import { createPortal } from 'react-dom';
 import { getShareMode, saveImageToGallery, shareImage } from '../lib/share';
 import { useApp } from '../lib/store';
 
-type Props = { nickname: string; seq?: number; level: string; issues: number; confirmed: number; fixed: number; onClose: () => void };
+type Props = { nickname: string; seq?: number; level: string; issues: number; handled?: number; confirmed: number; fixed: number; onClose: () => void };
 
 /** 生成分享海报（Canvas 绘制） */
-export default function Poster({ nickname, seq, level, issues, confirmed, fixed, onClose }: Props) {
+export default function Poster({ nickname, seq, level, issues, handled = 0, confirmed, fixed, onClose }: Props) {
   const [url, setUrl] = useState('');
   const { toast } = useApp();
   const mode = useMemo(getShareMode, []);
@@ -98,7 +98,7 @@ export default function Poster({ nickname, seq, level, issues, confirmed, fixed,
 
       const items = [
         [issues, '标记问题'],
-        [confirmed, '获得确认'],
+        [handled, '参与处理'],
         [fixed, '推动整改'],
       ] as const;
       items.forEach(([n, label], i) => {
@@ -113,7 +113,13 @@ export default function Poster({ nickname, seq, level, issues, confirmed, fixed,
 
       ctx.fillStyle = '#334155';
       ctx.font = '30px "PingFang SC", "Microsoft YaHei", sans-serif';
-      wrap(ctx, `我在顺路标记了 ${issues} 个无障碍问题，帮轮椅、视障朋友和推婴儿车的家长提前避开路障。`, 100, 720, W - 200, 46);
+      const summaryLine =
+        issues > 0 && handled > 0
+          ? `我在顺路标记了 ${issues} 处无障碍问题，并参与处理确认了 ${handled} 处路障，帮视障和轮椅朋友提前避开障碍。`
+          : handled > 0
+            ? `我在顺路顺手处理并确认了 ${handled} 处无障碍路况，帮准备出门的视障和轮椅朋友少走弯路。`
+            : `我在顺路标记了 ${issues} 个无障碍问题，获得 ${confirmed} 次市民确认，帮出行不便的朋友提前避开路障。`;
+      wrap(ctx, summaryLine, 100, 720, W - 200, 46);
 
       // 二维码
       const qr = await QRCode.toDataURL(location.origin, { margin: 1, width: 220, color: { dark: '#0f172a', light: '#ffffff' } });
@@ -133,7 +139,7 @@ export default function Poster({ nickname, seq, level, issues, confirmed, fixed,
 
       setUrl(c.toDataURL('image/png'));
     })();
-  }, [nickname, seq, level, issues, confirmed, fixed]);
+  }, [nickname, seq, level, issues, handled, confirmed, fixed]);
 
   // 通过 Portal 挂到 body：页面容器带有入场动画 transform，会让 fixed 弹窗相对容器定位并被裁切
   return createPortal(

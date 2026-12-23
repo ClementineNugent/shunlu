@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { TtlLruCache } from './lib/cache.js';
-import { decideRecheckOutcome } from './lib/recheck.js';
+import { decideHandleAction, decideRecheckOutcome, isPassabilityFresh, scoreActionableIssue } from './lib/recheck.js';
 import {
   analyzeRouteAccessibility,
   boundingBox,
@@ -256,5 +256,337 @@ describe('recheck AI verification policy', () => {
     assert.equal(second.storedType, 'fixed');
     assert.equal(second.nextStatus, 'fixed');
     assert.equal(second.markAiVerified, false);
+  });
+});
+
+describe('issue handling & live passability policy', () => {
+  it('allows claiming into processing, validates progress notes, and blocks guest reopen', () => {
+    const claimed = decideHandleAction({
+      action: 'claim',
+      currentStatus: 'reported',
+      isGuest: true,
+      isAdmin: false,
+      roleLabel: '高校志愿者',
+      note: '已联系物业挪车',
+    });
+    assert.equal(claimed.accepted, true);
+    assert.equal(claimed.storedType, 'claimed');
+    assert.equal(claimed.nextStatus, 'processing');
+    assert.equal(claimed.roleLabel, '高校志愿者');
+
+    const emptyProgress = decideHandleAction({
+      action: 'progress',
+      currentStatus: 'processing',
+      isGuest: false,
+      isAdmin: false,
+      roleLabel: '热心路人',
+      note: '   ',
+      hasPhoto: false,
+    });
+    assert.equal(emptyProgress.accepted, false);
+
+    const guestReopen = decideHandleAction({
+      action: 'reopen',
+      currentStatus: 'fixed',
+      isGuest: true,
+      isAdmin: false,
+      roleLabel: '热心路人',
+      note: '又停满了',
+    });
+    assert.equal(guestReopen.accepted, false);
+    assert.equal(guestReopen.httpStatus, 403);
+
+    const formalReopen = decideHandleAction({
+      action: 'reopen',
+      currentStatus: 'fixed',
+      isGuest: false,
+      isAdmin: false,
+      isOwner: true,
+      isAiVerifiedFixed: true,
+      roleLabel: '热心路人',
+      note: '早高峰盲道又被占压',
+    });
+    assert.equal(formalReopen.accepted, true);
+    assert.equal(formalReopen.nextStatus, 'pending');
+    assert.equal(formalReopen.nextPassStatus, 'blocked');
+
+    // 非发布者重开 AI 核验已整改的点位必须附现场照，且纯空白/过短说明被拦截
+    const shortReopen = decideHandleAction({
+      action: 'reopen',
+      currentStatus: 'fixed',
+      isGuest: false,
+      isAdmin: false,
+      isOwner: true,
+      roleLabel: '热心路人',
+      note: '坏了',
+    });
+    assert.equal(shortReopen.accepted, false);
+
+    const noPhotoAiReopen = decideHandleAction({
+      action: 'reopen',
+      currentStatus: 'fixed',
+      isGuest: false,
+      isAdmin: false,
+      isOwner: false,
+      isAiVerifiedFixed: true,
+      roleLabel: '热心路人',
+      note: '今天早高峰又被单车堵死了',
+      hasPhoto: false,
+    });
+    assert.equal(noPhotoAiReopen.accepted, false);
+
+    // 已有正式处理人时，其他市民点击认领不劫持 handler，转为协同进展
+    const lockedClaim = decideHandleAction({
+      action: 'claim',
+      currentStatus: 'processing',
+      isGuest: false,
+      isAdmin: false,
+      hasLockedHandler: true,
+      roleLabel: '热心路人',
+      note: '现场补充摆了警示锥',
+    });
+    assert.equal(lockedClaim.accepted, true);
+    assert.equal(lockedClaim.storedType, 'processing');
+    assert.equal(lockedClaim.updateHandler, false);
+  });
+
+  it('never merges different hazard categories or masks unconfirmed hazards with sibling passable', () => {
+    const nowMs = Date.now();
+    const route: WalkingRoute = {
+      distanceMeters: 600,
+      durationMinutes: 8,
+      source: 'tencent',
+      estimated: false,
+      polyline: [
+        { lat: 39.9, lng: 116.4 },
+        { lat: 39.9054, lng: 116.4 },
+      ],
+    };
+    const brokenPath: RouteCandidateIssue = {
+      id: 'broken-1',
+      lat: 39.902,
+      lng: 116.4,
+      address: '路口A',
+      city: '北京市',
+      district: '东城区',
+      category: '盲道断头或损坏',
+      severity: 3,
+      title: '盲道砖碎裂塌陷',
+      description: '盲道严重塌陷',
+      photo: '/uploads/issues/x.jpg',
+      status: 'pending',
+      confirmCount: 2,
+      createdAt: nowMs - 86400_000,
+    };
+    const movedBikes: RouteCandidateIssue = {
+      id: 'bikes-2',
+      lat: 39.90212,
+      lng: 116.40005,
+      address: '路口A旁',
+      city: '北京市',
+      district: '东城区',
+      category: '盲道被占用',
+      severity: 2,
+      title: '单车占盲道',
+      description: '单车占盲道',
+      photo: '/uploads/issues/x.jpg',
+      status: 'reported',
+      confirmCount: 1,
+      passStatus: 'passable',
+      passAt: nowMs - 5 * 60_000,
+      passBy: '路人乙',
+      passNearby: true,
+      createdAt: nowMs - 86400_000,
+    };
+    const report = analyzeRouteAccessibility(route, [brokenPath, movedBikes], 'blind', 50);
+    assert.equal(report.totalCount, 2, '不同类型的独立路障绝不可合并');
+    assert.equal(report.rating, 'warning', '未确认的塌陷盲道必须保持红色高危警告');
+    const brokenObs = report.obstacles.find((o) => o.id === 'broken-1')!;
+    assert.equal(brokenObs.passStatus || '', '', '塌陷盲道不得继承相邻单车占道的 passable 状态');
+    assert.ok(report.summary.includes('盲道砖碎裂塌陷'), '总结应优先提示尚未解决的塌陷路障而非已可通行的点位');
+
+    // 同类别合并时，若仅 1/2 确认 passable，保守不传播 passable
+    const unconfirmedBike: RouteCandidateIssue = {
+      ...movedBikes,
+      id: 'bikes-3',
+      passStatus: '',
+      passAt: null,
+      passBy: '',
+      passNearby: false,
+    };
+    const sameCatReport = analyzeRouteAccessibility(route, [movedBikes, unconfirmedBike], 'blind', 50);
+    assert.equal(sameCatReport.totalCount, 1);
+    assert.equal(sameCatReport.obstacles[0].passStatus, '', '同组存在未确认点位时不得向外传播 passable');
+  });
+
+  it('scores nearby stale reported issues highest for passerby quick confirmation', () => {
+    const nowMs = Date.now();
+    assert.equal(isPassabilityFresh(nowMs - 3600_000, nowMs), true);
+    assert.equal(isPassabilityFresh(nowMs - 72 * 3600_000, nowMs), false);
+
+    const urgent = scoreActionableIssue(
+      {
+        status: 'reported',
+        severity: 3,
+        createdAt: nowMs - 5 * 86400_000,
+        reportedAt: nowMs - 4 * 86400_000,
+        passAt: null,
+        passStatus: '',
+      },
+      120,
+      nowMs,
+    );
+    const alreadyChecked = scoreActionableIssue(
+      {
+        status: 'pending',
+        severity: 1,
+        createdAt: nowMs - 3600_000,
+        passAt: nowMs - 600_000,
+        passStatus: 'passable',
+      },
+      3000,
+      nowMs,
+    );
+    assert.ok(urgent.score > alreadyChecked.score, '附近且已反映多日未回看的问题应排在最前面');
+    assert.equal(urgent.needsRecheck, true);
+    assert.equal(urgent.daysSinceReported, 4);
+    assert.equal(alreadyChecked.needsRecheck, false);
+
+    const closed = scoreActionableIssue({ status: 'fixed', severity: 3, createdAt: nowMs }, 50, nowMs);
+    assert.equal(closed.needsRecheck, false);
+  });
+
+  it('includes fresh passerby passability signal in route summary and blind voice speech', () => {
+    const nowMs = Date.now();
+    const route: WalkingRoute = {
+      distanceMeters: 650,
+      durationMinutes: 9,
+      source: 'tencent',
+      estimated: false,
+      polyline: [
+        { lat: 39.9, lng: 116.4 },
+        { lat: 39.9058, lng: 116.4 },
+      ],
+    };
+    const freshPassableCandidate: RouteCandidateIssue = {
+      id: 'pass-1',
+      lat: 39.902,
+      lng: 116.4,
+      address: '盲道口',
+      city: '北京市',
+      district: '东城区',
+      category: '盲道被占用',
+      severity: 2,
+      title: '单车占压盲道',
+      description: '单车占盲道',
+      photo: '/uploads/issues/x.jpg',
+      status: 'reported',
+      confirmCount: 1,
+      passStatus: 'passable',
+      passAt: nowMs - 15 * 60_000,
+      passBy: '路人甲',
+      passNearby: true,
+      createdAt: nowMs - 3 * 86400_000,
+    };
+
+    const report = analyzeRouteAccessibility(route, [freshPassableCandidate], 'blind', 50);
+    assert.equal(report.rating, 'caution', '沿途障碍均刚被确认可通行时应给出温和提示而非红色高危告警');
+    assert.ok(report.summary.includes('现在可以走了'), `summary=${report.summary}`);
+    assert.ok(report.speechText.includes('附近路人确认现在可以走了'), `speech=${report.speechText}`);
+
+    // 超过 24 小时的旧通行确认不得软化告警
+    const staleCandidate: RouteCandidateIssue = {
+      ...freshPassableCandidate,
+      id: 'pass-stale',
+      passAt: nowMs - 30 * 3600_000,
+    };
+    const staleReport = analyzeRouteAccessibility(route, [staleCandidate], 'blind', 50);
+    assert.equal(staleReport.rating, 'warning');
+    assert.equal(staleReport.speechText.includes('确认现在可以走了'), false);
+
+    // 远程未定位访客不得将高危(severity=3)或结构性物理破损降级为可通行
+    const remoteGuestStructural: RouteCandidateIssue = {
+      ...freshPassableCandidate,
+      id: 'pass-remote-structural',
+      category: '盲道断头或损坏',
+      severity: 2,
+      title: '盲道砖塌陷缺损',
+      passNearby: false,
+      passIsGuest: true,
+    };
+    const structuralReport = analyzeRouteAccessibility(route, [remoteGuestStructural], 'blind', 50);
+    assert.equal(structuralReport.rating, 'warning', '远程未定位访客不得降级结构性破损告警');
+    assert.equal(structuralReport.speechText.includes('确认现在可以走了'), false);
+    assert.equal(structuralReport.obstacles[0].passStatus, '', '单点路线同样必须剥离不可信的远程访客 passable 标记');
+
+    const remoteGuestSevere: RouteCandidateIssue = {
+      ...freshPassableCandidate,
+      id: 'pass-remote-severe',
+      category: '盲道被占用',
+      severity: 3,
+      passNearby: false,
+      passIsGuest: true,
+    };
+    const severeReport = analyzeRouteAccessibility(route, [remoteGuestSevere], 'blind', 50);
+    assert.equal(severeReport.rating, 'warning', '远程未定位访客不得降级高危(severity=3)告警');
+    assert.equal(severeReport.speechText.includes('确认现在可以走了'), false);
+    assert.equal(severeReport.obstacles[0].passStatus, '', '高危单点路线必须剥离不可信的远程访客 passable 标记');
+  });
+
+  it('requires photo to reopen admin-resolved issue by non-owner, preserves priorAiVerifyNote, and avoids repeat points claims', () => {
+    const noPhotoAdminReopen = decideHandleAction({
+      action: 'reopen',
+      currentStatus: 'fixed',
+      isGuest: false,
+      isAdmin: false,
+      isOwner: false,
+      isAiVerifiedFixed: false,
+      isAdminResolved: true,
+      roleLabel: '热心路人',
+      note: '盲道施工围挡又重新围起来了',
+      hasPhoto: false,
+    });
+    assert.equal(noPhotoAdminReopen.accepted, false, '非发布者无图重开管理员结案点位必须被拦截');
+
+    const withPhotoAdminReopen = decideHandleAction({
+      action: 'reopen',
+      currentStatus: 'fixed',
+      isGuest: false,
+      isAdmin: false,
+      isOwner: false,
+      isAiVerifiedFixed: false,
+      isAdminResolved: true,
+      roleLabel: '热心路人',
+      note: '盲道施工围挡又重新围起来了',
+      hasPhoto: true,
+    });
+    assert.equal(withPhotoAdminReopen.accepted, true);
+
+    const consensusWithPriorAi = decideRecheckOutcome({
+      type: 'fixed',
+      currentStatus: 'processing',
+      isGuest: false,
+      isOwnerOrAdmin: false,
+      priorFormalClaims: 1,
+      priorAiVerifiedClaim: true,
+      priorAiVerifyNote: '第一轮复查 AI 确认单车已清理',
+      isFirstRewardForIssue: false,
+      aiCompare: { accept: true, reason: '', sameScene: true, verdict: 'uncertain', confidence: 55, summary: '光线偏暗', privacyBoxes: [] },
+    });
+    assert.equal(consensusWithPriorAi.accepted, true);
+    assert.equal(consensusWithPriorAi.markAiVerified, true);
+    assert.equal(consensusWithPriorAi.aiVerifyNote, '第一轮复查 AI 确认单车已清理');
+    assert.equal(consensusWithPriorAi.message.includes('+20'), false, '同点位非首次复查奖励不得虚报 +20 分');
+
+    const repeatReported = decideRecheckOutcome({
+      type: 'reported',
+      currentStatus: 'pending',
+      isGuest: false,
+      isOwnerOrAdmin: false,
+      priorFormalClaims: 0,
+      isFirstRewardForIssue: false,
+    });
+    assert.equal(repeatReported.accepted, true);
+    assert.equal(repeatReported.message.includes('+5'), false, '同点位重复反映不得虚报 +5 分');
   });
 });

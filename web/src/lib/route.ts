@@ -1,4 +1,4 @@
-import type { Issue } from './api';
+import { isPassFresh, isTrustedPassableForSafety, PASSABILITY_ROUTE_MS, timeAgo, type Issue } from './api';
 
 export type MobilityProfile = 'all' | 'wheelchair' | 'blind' | 'stroller';
 
@@ -6,7 +6,26 @@ export type RoutePoint = { lat: number; lng: number; label: string };
 
 export type RouteObstacle = Pick<
   Issue,
-  'id' | 'lat' | 'lng' | 'address' | 'city' | 'district' | 'category' | 'severity' | 'title' | 'description' | 'photo' | 'status' | 'confirmCount' | 'createdAt'
+  | 'id'
+  | 'lat'
+  | 'lng'
+  | 'address'
+  | 'city'
+  | 'district'
+  | 'category'
+  | 'severity'
+  | 'title'
+  | 'description'
+  | 'photo'
+  | 'status'
+  | 'confirmCount'
+  | 'passStatus'
+  | 'passAt'
+  | 'passBy'
+  | 'passNearby'
+  | 'passIsGuest'
+  | 'handlerName'
+  | 'createdAt'
 > & {
   alongMeters: number;
   offsetMeters: number;
@@ -100,22 +119,54 @@ export function recomputeRouteForProfile(base: RouteCheckResult, profile: Mobili
     };
   }
 
-  const lead = critical[0] || obstacles[0];
+  const isTrustedPassable = (o: RouteObstacle) => isTrustedPassableForSafety(o, PASSABILITY_ROUTE_MS);
+  const freshPassable = obstacles.filter(isTrustedPassable);
+  const allFreshPassable = freshPassable.length === totalCount;
+  const activeCritical = critical.filter((o) => !isTrustedPassable(o));
+  const activeObstacles = obstacles.filter((o) => !isTrustedPassable(o));
+  const lead = activeCritical[0] || activeObstacles[0] || critical[0] || obstacles[0];
   const leadAt = formatMetersZh(lead.alongMeters);
   const focusClause = profile !== 'all' && criticalCount > 0 ? `（含 ${criticalCount} 处重点影响${cfg.label}）` : '';
-  const summary = `全程 ${distText}，沿途有 ${totalCount} 处未整改路障${focusClause}，${leadAt}处${lead.title}，建议提前绕行。`;
 
-  const highlights = (critical.length > 0 ? critical : obstacles)
+  const passNoteFor = (o: RouteObstacle) => {
+    if (!o.passStatus || !o.passAt || !isPassFresh(o.passAt, PASSABILITY_ROUTE_MS)) return '';
+    if (o.passStatus === 'passable' && !isTrustedPassable(o)) return '';
+    const who = o.passNearby ? '附近路人' : '路人';
+    return o.passStatus === 'passable'
+      ? `，${timeAgo(o.passAt)}${who}确认现在可以走了`
+      : `，${timeAgo(o.passAt)}${who}确认目前仍挡道`;
+  };
+
+  let summary: string;
+  if (allFreshPassable) {
+    const newest = Math.max(...freshPassable.map((o) => o.passAt || 0));
+    summary = `全程 ${distText}，沿途有 ${totalCount} 处未整改路障，但${timeAgo(newest)}已有路人确认现在可以走了，通行时仍请留意。`;
+  } else {
+    const passHint = freshPassable.length > 0 ? `（其中 ${freshPassable.length} 处近期有路人确认现在可以走了）` : '';
+    summary = `全程 ${distText}，沿途有 ${totalCount} 处未整改路障${focusClause}${passHint}，${leadAt}处${lead.title}，建议提前绕行。`;
+  }
+
+  const orderedForSpeech =
+    activeCritical.length > 0
+      ? [...activeCritical, ...critical.filter((o) => !activeCritical.includes(o))]
+      : critical.length > 0
+        ? critical
+        : activeObstacles.length > 0
+          ? activeObstacles
+          : obstacles;
+  const highlights = orderedForSpeech
     .slice(0, 3)
     .map((o) => {
       const dupText = (o.reportCount || 1) > 1 ? `，共${o.reportCount}次上报` : '';
-      return `${formatMetersZh(o.alongMeters)}处，${o.title}（${o.category}${dupText}）`;
+      return `${formatMetersZh(o.alongMeters)}处，${o.title}（${o.category}${dupText}${passNoteFor(o)}）`;
     })
     .join('；');
-  const speechText = `顺路出行提醒：全程 ${distText}，预计步行 ${base.durationMinutes} 分钟，沿途共有 ${totalCount} 处未整改路障${focusClause}。请注意：${highlights}。建议提前规划绕行。`;
+  const speechEnding = allFreshPassable ? '近期路人反馈可以通行，但仍请小心留意。' : '建议提前规划绕行。';
+  const speechText = `顺路出行提醒：全程 ${distText}，预计步行 ${base.durationMinutes} 分钟，沿途共有 ${totalCount} 处未整改路障${focusClause}。请注意：${highlights}。${speechEnding}`;
 
-  const hasSevere = obstacles.some((o) => o.severity >= 3);
-  const rating: 'caution' | 'warning' = criticalCount > 0 || hasSevere ? 'warning' : 'caution';
+  const hasSevereActive = obstacles.some((o) => o.severity >= 3 && !isTrustedPassable(o));
+  const hasCriticalActive = critical.some((o) => !isTrustedPassable(o));
+  const rating: 'caution' | 'warning' = !allFreshPassable && (hasCriticalActive || hasSevereActive) ? 'warning' : 'caution';
 
   return {
     ...base,

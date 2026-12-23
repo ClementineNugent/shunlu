@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { compress } from 'hono/compress';
 import { serveStatic } from '@hono/node-server/serve-static';
 import fs from 'node:fs';
@@ -9,13 +10,23 @@ import { UPLOAD_DIR } from './image.js';
 import { now, pruneRateLimitBuckets } from './lib/http.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
+import { draftRoutes } from './routes/drafts.js';
 import { geoRoutes } from './routes/geo.js';
+import { issueActionRoutes } from './routes/issueActions.js';
 import { issueRoutes } from './routes/issues.js';
 import { reportRoutes } from './routes/report.js';
 
 export function createApp(): Hono {
   const app = new Hono();
 
+  // 限制 API 单次请求体体积（最大 16MB），防止超大 multipart 恶意撑爆内存
+  app.use(
+    '/api/*',
+    bodyLimit({
+      maxSize: 16 * 1024 * 1024,
+      onError: (c) => c.json({ error: '请求内容过大（最大 16MB）' }, 413),
+    }),
+  );
   // 开启 HTTP 响应压缩（gzip/deflate），减少大列表 JSON 与路线折线传输体积
   app.use('/api/*', compress());
 
@@ -23,7 +34,9 @@ export function createApp(): Hono {
   app.route('/', reportRoutes);
   app.route('/', authRoutes);
   app.route('/', geoRoutes);
+  app.route('/', draftRoutes);
   app.route('/', issueRoutes);
+  app.route('/', issueActionRoutes);
   app.route('/', adminRoutes);
 
   // 静态文件（禁止直接访问私有 drafts 目录；已发布图片和带内容哈希的构建产物启用长期强缓存）
@@ -76,6 +89,9 @@ export function runMaintenanceCleanup(): void {
     `DELETE FROM users
      WHERE is_guest = 1 AND created_at < ?
        AND NOT EXISTS (SELECT 1 FROM issues i WHERE i.user_id = users.id)
+       AND NOT EXISTS (SELECT 1 FROM issues ih WHERE ih.handler_user_id = users.id)
+       AND NOT EXISTS (SELECT 1 FROM issues ip WHERE ip.pass_user_id = users.id)
+       AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.user_id = users.id)
        AND NOT EXISTS (SELECT 1 FROM confirmations c WHERE c.user_id = users.id)
        AND NOT EXISTS (SELECT 1 FROM updates up WHERE up.user_id = users.id)`,
   ).run(t - 7 * 86400_000);

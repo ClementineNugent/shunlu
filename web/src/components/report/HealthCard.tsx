@@ -1,11 +1,17 @@
-export type ReportTotals = { n: number; fixed: number; reported: number; severe: number; users: number };
+export type ReportTotals = { n: number; fixed: number; processing?: number; reported: number; severe: number; users: number };
 
 export function calcHealth(t: ReportTotals) {
   const n = Math.max(1, t.n);
   const fixed = t.fixed || 0;
+  const processing = t.processing || 0;
   const reported = t.reported || 0;
   const severe = t.severe || 0;
-  const raw = 68 + Math.round((fixed / n) * 28) + Math.round((reported / n) * 8) - Math.round((severe / n) * 22);
+  const raw =
+    68 +
+    Math.round((fixed / n) * 28) +
+    Math.round((processing / n) * 14) +
+    Math.round((reported / n) * 8) -
+    Math.round((severe / n) * 22);
   const score = Math.max(45, Math.min(98, raw));
   if (score >= 85) return { score, grade: 'A 优良', color: '#10b981', pill: 'bg-emerald-50 text-emerald-700' };
   if (score >= 72) return { score, grade: 'B+ 良好', color: '#1677ff', pill: 'bg-brand-soft text-brand' };
@@ -35,7 +41,8 @@ export function ratePercent(a: number, b: number) {
 
 export default function HealthCard({ total }: { total: ReportTotals }) {
   const health = calcHealth(total);
-  const pendingCount = Math.max(0, total.n - (total.reported || 0) - (total.fixed || 0));
+  const processingCount = total.processing || 0;
+  const pendingCount = Math.max(0, total.n - (total.reported || 0) - processingCount - (total.fixed || 0));
   const isSmallSample = total.n > 0 && total.n < 10;
 
   return (
@@ -65,17 +72,25 @@ export default function HealthCard({ total }: { total: ReportTotals }) {
           {(total.reported || 0) > 0 && (
             <div className="bg-amber-400 transition-all" style={{ width: `${((total.reported || 0) / total.n) * 100}%` }} />
           )}
+          {processingCount > 0 && (
+            <div className="bg-blue-500 transition-all" style={{ width: `${(processingCount / total.n) * 100}%` }} />
+          )}
           {(total.fixed || 0) > 0 && (
             <div className="bg-emerald-500 transition-all" style={{ width: `${((total.fixed || 0) / total.n) * 100}%` }} />
           )}
         </div>
-        <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-slate-500">
           <span className="inline-flex items-center gap-1">
             <i className="h-2 w-2 rounded-full bg-red-400" /> 待反映 {pendingCount}
           </span>
           <span className="inline-flex items-center gap-1">
             <i className="h-2 w-2 rounded-full bg-amber-400" /> 已反映 {total.reported || 0}
           </span>
+          {processingCount > 0 && (
+            <span className="inline-flex items-center gap-1">
+              <i className="h-2 w-2 rounded-full bg-blue-500" /> 处理中 {processingCount}
+            </span>
+          )}
           <span className="inline-flex items-center gap-1">
             <i className="h-2 w-2 rounded-full bg-emerald-500" /> 已整改 {total.fixed || 0}
           </span>

@@ -49,6 +49,7 @@ export default function Capture() {
   const cameraInput = useRef<HTMLInputElement>(null);
   const albumInput = useRef<HTMLInputElement>(null);
   const blobUrlsRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
 
   function trackBlobUrl(url: string) {
     if (url.startsWith('blob:')) blobUrlsRef.current.add(url);
@@ -64,11 +65,25 @@ export default function Capture() {
 
   useEffect(() => {
     const urls = blobUrlsRef.current;
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       for (const u of urls) URL.revokeObjectURL(u);
       urls.clear();
     };
   }, []);
+
+  useEffect(() => {
+    if (!dupModalOpen) return;
+    const onBack = (e: Event) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setDupModalOpen(false);
+    };
+    window.addEventListener('shunlu:back', onBack, { capture: true });
+    return () => window.removeEventListener('shunlu:back', onBack, { capture: true });
+  }, [dupModalOpen]);
 
   useEffect(() => {
     locate()
@@ -173,7 +188,12 @@ export default function Capture() {
         setStep('rejected');
         return;
       }
-      const blobUrl = trackBlobUrl(await fetchAuthedBlobUrl(r.photo));
+      const rawBlobUrl = await fetchAuthedBlobUrl(r.photo);
+      if (!mountedRef.current) {
+        URL.revokeObjectURL(rawBlobUrl);
+        return;
+      }
+      const blobUrl = trackBlobUrl(rawBlobUrl);
       setDraft({ id: r.draftId, photo: blobUrl, blurredCount: r.blurredCount, isDemo: !!r.isDemo });
       setForm(r.analysis);
       setDemoReport(null);
@@ -220,6 +240,7 @@ export default function Capture() {
     setStep('submitting');
     try {
       const editedBlob = await mosaic.current?.getBlob();
+      if (!mountedRef.current) return;
       revokeBlobUrl(demoPhoto);
       const nextDemoPhoto = editedBlob ? trackBlobUrl(URL.createObjectURL(editedBlob)) : draft.photo;
       const r = await api<{ reportText: string; channel: string; department: string }>(`/api/drafts/${draft.id}/preview-report`, {

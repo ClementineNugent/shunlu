@@ -182,8 +182,9 @@ export default function MapSearchPanel({
     const groups: { item: Issue; count: number }[] = [];
     for (const item of recentIssues) {
       const hit = groups.find((g) => {
+        if (item.category !== g.item.category) return false;
         const d = distanceMeters(item, g.item);
-        return d <= 35 || (d <= 60 && item.category === g.item.category);
+        return d <= 60;
       });
       if (hit) hit.count += 1;
       else groups.push({ item, count: 1 });
@@ -326,7 +327,7 @@ export default function MapSearchPanel({
                     setDestination(null);
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' && !routeLoading) {
                       if (destination) onCheckRoute(origin, destination, profile);
                       else if (routeSuggestions.length > 0) {
                         const first = routeSuggestions[0];

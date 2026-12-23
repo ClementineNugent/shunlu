@@ -6,6 +6,23 @@ export const MAX_IMAGE = 12 * 1024 * 1024;
 export const GUEST_ANALYZE_HOURLY = 5;
 export const GUEST_DAILY_ISSUES = 3;
 export const GUEST_RECHECK_HOURLY = 5;
+export const GUEST_RECHECK_IP_HOURLY = 15;
+export const GUEST_HANDLE_HOURLY = 8;
+export const GUEST_HANDLE_IP_HOURLY = 20;
+
+const RESERVED_NICKNAMES = new Set(['顺路管理员', '系统管理员', '平台管理员', '管理员', 'admin', 'administrator', 'system']);
+
+export function isValidLatLng(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180 &&
+    !(lat === 0 && lng === 0)
+  );
+}
 
 const TRUST_PROXY_HOPS = Math.max(1, Number(process.env.TRUST_PROXY_HOPS || 1) || 1);
 
@@ -68,6 +85,7 @@ export function validNickname(raw: unknown): { ok: true; value: string } | { ok:
   if (name.length < 2) return { ok: false, error: '昵称至少 2 个字' };
   if (name.length > 16) return { ok: false, error: '昵称最多 16 个字' };
   if (/[\r\n\t<>]/.test(name)) return { ok: false, error: '昵称不能包含特殊控制字符' };
+  if (RESERVED_NICKNAMES.has(name.toLowerCase())) return { ok: false, error: '该昵称为系统保留名称，请换一个昵称' };
   return { ok: true, value: name };
 }
 

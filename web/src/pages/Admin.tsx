@@ -1,58 +1,131 @@
-import { useEffect, useState } from 'react';
+import { ClipboardCheck, Search } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, assetUrl, STATUS_TEXT, type Issue } from '../lib/api';
+import AdminHandleModal from '../components/admin/AdminHandleModal';
+import { PassabilityPill, StatusBadge } from '../components/IssueCard';
+import { api, assetUrl, shouldShowPassPill, STATUS_TEXT, timeAgo, type Issue, type IssueStatus } from '../lib/api';
 import { useApp } from '../lib/store';
 
 type AdminUser = { id: string; nickname: string; role: 'user' | 'admin'; isGuest?: number; hasPassword: number; createdAt: number; issues: number };
 
 export default function Admin() {
-  const { loggedIn, role } = useApp();
+  const { loggedIn, role, nickname } = useApp();
   const nav = useNavigate();
   const [hasToken, setHasToken] = useState(!!sessionStorage.getItem('shunlu.admin'));
   const isRoleAdmin = loggedIn && role === 'admin';
   const authed = hasToken || isRoleAdmin;
   const [tab, setTab] = useState<'issues' | 'users'>('issues');
+  const [statusFilter, setStatusFilter] = useState<'' | IssueStatus>('');
+  const [showHidden, setShowHidden] = useState(false);
+  const [kw, setKw] = useState('');
   const [showGuests, setShowGuests] = useState(false);
   const [pwd, setPwd] = useState('');
   const [list, setList] = useState<Issue[]>([]);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [err, setErr] = useState('');
+  const [rowBusyId, setRowBusyId] = useState('');
+  const [handling, setHandling] = useState<Issue | null>(null);
+  const loadCtrlRef = useRef<AbortController | null>(null);
 
   const load = () => {
+    loadCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    loadCtrlRef.current = ctrl;
     Promise.all([
-      api<Issue[]>('/api/admin/issues')
-        .then(setList)
+      api<Issue[]>('/api/admin/issues', { signal: ctrl.signal })
+        .then((rows) => {
+          if (!ctrl.signal.aborted) setList(rows);
+        })
         .catch((e) => {
+          if (ctrl.signal.aborted) return;
           setErr(e.message);
           if (e.message === '无权限') (sessionStorage.removeItem('shunlu.admin'), setHasToken(false));
         }),
-      api<AdminUser[]>('/api/admin/users').then(setUsers).catch(() => {}),
+      api<AdminUser[]>('/api/admin/users', { signal: ctrl.signal })
+        .then((rows) => {
+          if (!ctrl.signal.aborted) setUsers(rows);
+        })
+        .catch(() => {}),
     ]);
   };
+  useEffect(() => () => loadCtrlRef.current?.abort(), []);
   useEffect(() => {
     if (authed) load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authed]);
 
+  const counts = useMemo(() => {
+    const c = { all: 0, pending: 0, reported: 0, processing: 0, fixed: 0, hidden: 0 };
+    for (const item of list) {
+      if (item.hidden) {
+        c.hidden += 1;
+        continue;
+      }
+      c.all += 1;
+      c[item.status] += 1;
+    }
+    return c;
+  }, [list]);
+
+  const filteredList = useMemo(() => {
+    const q = kw.trim().toLowerCase();
+    return list.filter((i) => {
+      if (!showHidden && i.hidden) return false;
+      if (statusFilter && (i.hidden || i.status !== statusFilter)) return false;
+      if (!q) return true;
+      return (
+        i.title.toLowerCase().includes(q) ||
+        i.address.toLowerCase().includes(q) ||
+        i.city.toLowerCase().includes(q) ||
+        i.nickname.toLowerCase().includes(q) ||
+        (i.handlerName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [list, statusFilter, showHidden, kw]);
+
+  function openHandleModal(item: Issue) {
+    setHandling(item);
+  }
+
   async function patchIssue(id: string, body: object) {
-    await api(`/api/admin/issues/${id}`, { method: 'PATCH', json: body });
-    load();
+    if (rowBusyId) return;
+    setRowBusyId(id);
+    try {
+      await api(`/api/admin/issues/${id}`, { method: 'PATCH', json: body });
+      load();
+    } catch (error) {
+      window.alert((error as Error).message);
+    } finally {
+      setRowBusyId('');
+    }
   }
 
   async function toggleRole(u: AdminUser) {
-    await api(`/api/admin/users/${u.id}`, { method: 'PATCH', json: { role: u.role === 'admin' ? 'user' : 'admin' } });
-    load();
+    if (rowBusyId) return;
+    setRowBusyId(u.id);
+    try {
+      await api(`/api/admin/users/${u.id}`, { method: 'PATCH', json: { role: u.role === 'admin' ? 'user' : 'admin' } });
+      load();
+    } catch (error) {
+      window.alert((error as Error).message);
+    } finally {
+      setRowBusyId('');
+    }
   }
 
   async function resetPassword(u: AdminUser) {
+    if (rowBusyId) return;
     const next = window.prompt(`为「${u.nickname}」设置新密码（至少 6 位）：`);
     if (!next) return;
+    setRowBusyId(u.id);
     try {
       await api(`/api/admin/users/${u.id}/reset-password`, { method: 'POST', json: { newPassword: next } });
       window.alert(`已重置「${u.nickname}」的密码，该用户需重新登录`);
       load();
     } catch (e) {
       window.alert((e as Error).message);
+    } finally {
+      setRowBusyId('');
     }
   }
 
@@ -82,7 +155,7 @@ export default function Admin() {
           }
         }}
       >
-        <h1 className="text-xl font-bold text-slate-900">顺路 · 管理后台</h1>
+        <h1 className="text-xl font-bold text-slate-900">顺路 · 问题处置工作台</h1>
         <input type="password" value={pwd} onChange={(e) => setPwd(e.target.value)} placeholder="管理密码" className="w-full rounded-xl border border-slate-200 px-3 py-2.5 outline-none focus:border-brand" />
         <button className="w-full rounded-xl bg-brand py-2.5 font-semibold text-white">登录</button>
         {err && <p className="text-[13px] text-red-600">{err}</p>}
@@ -90,12 +163,15 @@ export default function Admin() {
     );
 
   return (
-    <div className="mx-auto max-w-5xl p-6">
+    <div className="mx-auto max-w-6xl p-6">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-bold text-slate-900">顺路 · 管理后台</h1>
+        <div>
+          <h1 className="text-xl font-bold text-slate-900">顺路 · 问题处置工作台</h1>
+          <p className="mt-0.5 text-[13px] text-slate-500">受理问题、填写处置措施与整改凭证并实时同步至前台时间线</p>
+        </div>
         <div className="flex items-center gap-2">
           <button onClick={() => setTab('issues')} className={`rounded-lg px-3.5 py-1.5 text-[14px] font-medium ${tab === 'issues' ? 'bg-brand text-white' : 'bg-white text-slate-600'}`}>
-            问题管理（{list.length}）
+            问题处置（{list.length}）
           </button>
           <button onClick={() => setTab('users')} className={`rounded-lg px-3.5 py-1.5 text-[14px] font-medium ${tab === 'users' ? 'bg-brand text-white' : 'bg-white text-slate-600'}`}>
             用户与权限（{users.length}）
@@ -107,52 +183,137 @@ export default function Admin() {
       </div>
 
       {tab === 'issues' && (
-        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-4">
-          <table className="w-full text-[14px]">
-            <thead>
-              <tr className="border-b border-slate-200 text-left text-[13px] text-slate-500">
-                <th className="py-2.5 pr-3 font-medium">照片</th>
-                <th className="py-2.5 pr-3 font-medium">问题</th>
-                <th className="py-2.5 pr-3 font-medium">位置</th>
-                <th className="py-2.5 pr-3 font-medium">上报人</th>
-                <th className="py-2.5 pr-3 font-medium">状态</th>
-                <th className="py-2.5 font-medium">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.map((i) => (
-                <tr key={i.id} className={`border-b border-slate-100 align-top last:border-b-0 ${i.hidden ? 'opacity-45' : ''}`}>
-                  <td className="py-3 pr-3">
-                    <a href={assetUrl(i.photo)} target="_blank" rel="noreferrer">
-                      <img src={assetUrl(i.photo)} alt="" className="h-14 w-14 rounded-lg bg-slate-100 object-cover" />
-                    </a>
-                  </td>
-                  <td className="max-w-xs py-3 pr-3">
-                    <a href={`/issue/${i.id}`} target="_blank" rel="noreferrer" className="font-semibold text-brand hover:underline">
-                      {i.title}
-                    </a>
-                    <p className="mt-0.5 text-[12.5px] text-slate-500">{i.category}</p>
-                  </td>
-                  <td className="max-w-xs py-3 pr-3 text-[13px] text-slate-600">{i.address || `${i.lat.toFixed(4)},${i.lng.toFixed(4)}`}</td>
-                  <td className="whitespace-nowrap py-3 pr-3 text-[13px] text-slate-700">{i.nickname}</td>
-                  <td className="py-3 pr-3">
-                    <select value={i.status} onChange={(e) => patchIssue(i.id, { status: e.target.value })} className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[13px] text-slate-700 outline-none focus:border-brand">
-                      {Object.entries(STATUS_TEXT).map(([k, v]) => (
-                        <option key={k} value={k}>
-                          {v}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="py-3">
-                    <button onClick={() => patchIssue(i.id, { hidden: !i.hidden })} className={`rounded-lg px-3 py-1 text-[13px] font-medium text-white transition ${i.hidden ? 'bg-slate-500 hover:bg-slate-600' : 'bg-red-600 hover:bg-red-700'}`}>
-                      {i.hidden ? '恢复' : '下架'}
-                    </button>
-                  </td>
-                </tr>
+        <div className="space-y-4">
+          {/* 顶部筛选与搜索栏 */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ['', `全部 (${counts.all})`],
+                  ['pending', `待反映 (${counts.pending})`],
+                  ['reported', `已反映 (${counts.reported})`],
+                  ['processing', `处理中 (${counts.processing})`],
+                  ['fixed', `已整改 (${counts.fixed})`],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key || 'all'}
+                  onClick={() => setStatusFilter(key)}
+                  className={`rounded-full px-3 py-1 text-[13px] font-medium transition ${
+                    statusFilter === key ? 'bg-brand text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
               ))}
-            </tbody>
-          </table>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {counts.hidden > 0 && (
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[12.5px] text-slate-600">
+                  <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} className="rounded accent-brand" />
+                  含已下架（{counts.hidden}）
+                </label>
+              )}
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={kw}
+                  onChange={(e) => setKw(e.target.value)}
+                  placeholder="搜索问题、地点、城市或处理人…"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-9 pr-3 text-[13px] outline-none focus:border-brand focus:bg-white"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-4">
+            <table className="w-full text-[14px]">
+              <thead>
+                <tr className="border-b border-slate-200 text-left text-[13px] text-slate-500">
+                  <th className="py-2.5 pr-3 font-medium">照片</th>
+                  <th className="py-2.5 pr-3 font-medium">问题与实时通行</th>
+                  <th className="py-2.5 pr-3 font-medium">位置</th>
+                  <th className="py-2.5 pr-3 font-medium">处理进展</th>
+                  <th className="py-2.5 pr-3 font-medium">快捷状态</th>
+                  <th className="py-2.5 font-medium">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredList.map((i) => (
+                  <tr key={i.id} className={`border-b border-slate-100 align-top last:border-b-0 ${i.hidden ? 'opacity-45' : ''}`}>
+                    <td className="py-3 pr-3">
+                      <a href={assetUrl(i.photo)} target="_blank" rel="noreferrer" aria-label={`查看「${i.title}」原图`}>
+                        <img src={assetUrl(i.photo)} alt={i.title} className="h-14 w-14 rounded-lg bg-slate-100 object-cover" />
+                      </a>
+                    </td>
+                    <td className="max-w-xs py-3 pr-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <StatusBadge status={i.status} />
+                        <a href={`/issue/${i.id}`} target="_blank" rel="noreferrer" className="font-semibold text-brand hover:underline">
+                          {i.title}
+                        </a>
+                      </div>
+                      <p className="mt-0.5 text-[12px] text-slate-500">
+                        {i.category} · 上报人：{i.nickname} · {timeAgo(i.createdAt)}
+                      </p>
+                      {shouldShowPassPill(i) && (
+                        <div className="mt-1">
+                          <PassabilityPill passStatus={i.passStatus} passAt={i.passAt} passNearby={i.passNearby} compact />
+                        </div>
+                      )}
+                    </td>
+                    <td className="max-w-xs py-3 pr-3 text-[13px] text-slate-600">{i.address || `${i.lat.toFixed(4)},${i.lng.toFixed(4)}`}</td>
+                    <td className="max-w-xs py-3 pr-3 text-[12.5px] text-slate-600">
+                      {i.handlerName ? (
+                        <>
+                          <p className="font-medium text-slate-800">
+                            {i.handlerName}
+                            {i.handlerRole ? `（${i.handlerRole}）` : ''}
+                          </p>
+                          {i.handlerNote && <p className="mt-0.5 line-clamp-2 text-slate-500">{i.handlerNote}</p>}
+                        </>
+                      ) : (
+                        <span className="text-slate-400">尚未认领处理</span>
+                      )}
+                    </td>
+                    <td className="py-3 pr-3">
+                      <select
+                        disabled={rowBusyId === i.id}
+                        value={i.status}
+                        onChange={(e) => patchIssue(i.id, { status: e.target.value })}
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[13px] text-slate-700 outline-none focus:border-brand disabled:opacity-50"
+                      >
+                        {Object.entries(STATUS_TEXT).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="py-3">
+                      <div className="flex items-center gap-1.5 whitespace-nowrap">
+                        <button
+                          disabled={rowBusyId === i.id}
+                          onClick={() => openHandleModal(i)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1 text-[13px] font-medium text-white transition hover:bg-blue-700 disabled:opacity-50"
+                        >
+                          <ClipboardCheck className="h-3.5 w-3.5" />
+                          受理/处置
+                        </button>
+                        <button
+                          disabled={rowBusyId === i.id}
+                          onClick={() => patchIssue(i.id, { hidden: !i.hidden })}
+                          className={`rounded-lg px-3 py-1 text-[13px] font-medium text-white transition disabled:opacity-50 ${i.hidden ? 'bg-slate-500 hover:bg-slate-600' : 'bg-red-600 hover:bg-red-700'}`}
+                        >
+                          {i.hidden ? '恢复' : '下架'}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -215,6 +376,16 @@ export default function Admin() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {/* 受理与处置工单弹窗 */}
+      {handling && (
+        <AdminHandleModal
+          issue={handling}
+          defaultActorName={isRoleAdmin && nickname ? nickname : '顺路管理员'}
+          onClose={() => setHandling(null)}
+          onSaved={load}
+        />
       )}
     </div>
   );

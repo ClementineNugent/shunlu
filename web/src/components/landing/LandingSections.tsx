@@ -206,10 +206,20 @@ export function HeroSection({
                         </div>
                         <span
                           className={`sl-chip ${
-                            row.status === 'fixed' ? '' : row.status === 'reported' ? 'sl-chip--warn' : 'sl-chip--open'
+                            row.status === 'fixed'
+                              ? ''
+                              : row.status === 'reported' || row.status === 'processing'
+                                ? 'sl-chip--warn'
+                                : 'sl-chip--open'
                           }`}
                         >
-                          {row.status === 'fixed' ? '已整改' : row.status === 'reported' ? '已反映' : '待反映'}
+                          {row.status === 'fixed'
+                            ? '已整改'
+                            : row.status === 'processing'
+                              ? '处理中'
+                              : row.status === 'reported'
+                                ? '已反映'
+                                : '待反映'}
                         </span>
                       </div>
                     ))}

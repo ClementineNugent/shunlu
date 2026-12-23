@@ -15,6 +15,7 @@ const IssuePage = lazy(() => import('./pages/Issue'));
 const Me = lazy(() => import('./pages/Me'));
 const Rank = lazy(() => import('./pages/Rank'));
 const Report = lazy(() => import('./pages/Report'));
+const Tasks = lazy(() => import('./pages/Tasks'));
 const Admin = lazy(() => import('./pages/Admin'));
 const Landing = lazy(() => import('./pages/Landing'));
 
@@ -46,6 +47,7 @@ export default function App() {
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
+    let disposed = false;
     let handle: { remove: () => Promise<void> } | null = null;
     CapApp.addListener('backButton', () => {
       const ev = new CustomEvent('shunlu:back', { cancelable: true });
@@ -65,9 +67,11 @@ export default function App() {
         notify('再滑一次退出顺路');
       }
     }).then((h) => {
-      handle = h;
+      if (disposed) h.remove();
+      else handle = h;
     });
     return () => {
+      disposed = true;
       handle?.remove();
     };
   }, []);
@@ -98,6 +102,7 @@ export default function App() {
             <Route path="/me" element={<Me />} />
             <Route path="/rank" element={<Rank />} />
             <Route path="/report" element={<Report />} />
+            <Route path="/tasks" element={<Tasks />} />
             <Route path="/admin" element={<Admin />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

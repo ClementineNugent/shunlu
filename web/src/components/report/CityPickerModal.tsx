@@ -1,5 +1,6 @@
 import { ChevronRight, Globe, LocateFixed, Search, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useModalDismiss } from '../../lib/useModalDismiss';
 
 const HOT_CITIES = ['北京市', '上海市', '广州市', '深圳市', '杭州市', '成都市', '武汉市', '南京市', '西安市', '重庆市', '长春市', '沈阳市'];
 
@@ -14,6 +15,7 @@ type Props = {
 
 export default function CityPickerModal({ activeCity, userCity, dataCities, onLocateCity, onSelect, onClose }: Props) {
   const [query, setQuery] = useState('');
+  useModalDismiss(true, onClose);
 
   const candidateCities = useMemo(() => {
     const map = new Map<string, number>();
@@ -27,7 +29,13 @@ export default function CityPickerModal({ activeCity, userCity, dataCities, onLo
   }, [dataCities, userCity, query]);
 
   return (
-    <div className="fixed inset-0 z-[1000] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center" onClick={onClose}>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="选择报告范围"
+      className="fixed inset-0 z-[1000] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center"
+      onClick={onClose}
+    >
       <div className="sheet-up safe-bottom flex max-h-[80vh] w-full max-w-md flex-col rounded-t-3xl bg-white px-5 pt-5 [--sb-pad:1.25rem] sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-[17px] font-bold text-slate-900">选择报告范围</h2>

@@ -1,4 +1,4 @@
-import { Camera, List, Map as MapIcon, MapPin, Route, Search, X } from 'lucide-react';
+import { Camera, ChevronRight, Footprints, List, Map as MapIcon, MapPin, Route, Search, Wrench, X } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import type { Issue } from '../../lib/api';
@@ -30,6 +30,8 @@ type Props = {
   onOpenRoutePlanner: () => void;
   onProfileChange: (p: MobilityProfile) => void;
   onClearRoute: () => void;
+  needConfirmCount?: number;
+  processingCount?: number;
 };
 
 export default function IssueListView({
@@ -53,8 +55,10 @@ export default function IssueListView({
   onOpenRoutePlanner,
   onProfileChange,
   onClearRoute,
+  needConfirmCount = 0,
+  processingCount = 0,
 }: Props) {
-  // 合并同位置重复上报（35m 内同整改态，或 60m 内同类别同整改态），只展示代表卡片并标注「同处 N 次上报」
+  // 仅合并同位置（60m 内）且同类别、同整改态的重复上报，不同类型隐患绝不互相吞并
   const grouped = useMemo(() => {
     const groups: { rep: Issue; count: number; totalConfirm: number }[] = [];
     for (const item of shown) {
@@ -62,8 +66,9 @@ export default function IssueListView({
       let hit: (typeof groups)[number] | null = null;
       for (const g of groups) {
         if ((g.rep.status === 'fixed') !== isFixed) continue;
+        if (item.category !== g.rep.category) continue;
         const d = distanceMeters(item, g.rep);
-        if (d <= 35 || (d <= 60 && item.category === g.rep.category)) {
+        if (d <= 60) {
           hit = g;
           break;
         }
@@ -95,7 +100,8 @@ export default function IssueListView({
               </div>
               {stats && (
                 <p className="mt-1 truncate whitespace-nowrap text-[11px] leading-none text-slate-500">
-                  {stats.issues} 处记录 · {stats.fixed} 处已整改
+                  {stats.issues} 处记录
+                  {(stats.processing ?? 0) > 0 ? ` · ${stats.processing} 处理中` : ''} · {stats.fixed} 已整改
                 </p>
               )}
             </div>
@@ -191,6 +197,28 @@ export default function IssueListView({
             onClose={onClearRoute}
           />
         )}
+
+        {/* 列表页直达问题处理与顺手确认入口卡 */}
+        <Link
+          to="/tasks"
+          className="flex items-center gap-3 rounded-2xl border border-teal-200/80 bg-gradient-to-r from-teal-50/85 to-brand-soft/65 px-3.5 py-3 shadow-2xs transition active:scale-[0.99]"
+        >
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-teal-600 shadow-2xs">
+            <Footprints className="h-4 w-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[13.5px] font-bold text-slate-900">问题处理台 · 顺手帮确认</p>
+            <p className="mt-0.5 truncate text-[11.5px] text-slate-600">
+              {needConfirmCount > 0 ? `${needConfirmCount} 处急需回看` : '顺手确认现在能不能走'}
+              {processingCount > 0 ? ` · ${processingCount} 处处理中` : ' · 认领处理推动整改'}
+            </p>
+          </div>
+          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-brand px-2.5 py-1 text-[11.5px] font-semibold text-white">
+            <Wrench className="h-3 w-3" />
+            去处理
+            <ChevronRight className="h-3.5 w-3.5" />
+          </span>
+        </Link>
 
         {grouped.length > 0 && (
           <div className="flex items-center justify-between px-0.5 text-[12px]">

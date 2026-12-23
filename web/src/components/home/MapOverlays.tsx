@@ -1,10 +1,19 @@
-import { ChevronRight, List, LocateFixed, Map as MapIcon, MapPin, Route, Search, ShieldCheck, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronRight, Footprints, List, Loader2, LocateFixed, Map as MapIcon, MapPin, Route, Search, ShieldCheck, Wrench, X } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { assetUrl, STATUS_COLOR, STATUS_TEXT, type Issue } from '../../lib/api';
+import { assetUrl, shouldShowPassPill, STATUS_COLOR, STATUS_TEXT, type Issue } from '../../lib/api';
 import CategoryIcon from '../CategoryIcon';
-import { StatusBadge } from '../IssueCard';
+import { PassabilityPill, StatusBadge } from '../IssueCard';
 
-export type HomeStats = { issues: number; fixed: number; confirmations: number; cities: number; users: number };
+export type HomeStats = {
+  issues: number;
+  processing?: number;
+  fixed: number;
+  confirmations: number;
+  passChecks?: number;
+  cities: number;
+  users: number;
+};
 
 export function Chip({
   active,
@@ -83,7 +92,8 @@ export function MapTopBar({
               </div>
               {stats && (
                 <p className="mt-1 truncate whitespace-nowrap text-[11px] leading-none text-slate-500">
-                  {stats.issues} 处记录 · {stats.fixed} 处已整改
+                  {stats.issues} 处记录
+                  {(stats.processing ?? 0) > 0 ? ` · ${stats.processing} 处理中` : ''} · {stats.fixed} 已整改
                 </p>
               )}
             </div>
@@ -175,15 +185,55 @@ export function MapTopBar({
   );
 }
 
-export function MapLegendAndLocate({ onLocate }: { onLocate: () => void }) {
+export function MapLegendAndLocate({
+  onLocate,
+  needConfirmCount = 0,
+  processingCount = 0,
+  onOpenQuickConfirm,
+}: {
+  onLocate: () => void;
+  needConfirmCount?: number;
+  processingCount?: number;
+  onOpenQuickConfirm?: () => void;
+}) {
   return (
     <>
+      <div className="pointer-events-none absolute inset-x-3.5 bottom-[5.15rem] z-10 flex items-center justify-end gap-2">
+        {onOpenQuickConfirm && (
+          <button
+            type="button"
+            onClick={onOpenQuickConfirm}
+            className="pointer-events-auto flex min-w-0 flex-1 items-center gap-2 rounded-2xl bg-white/95 px-3 py-2 text-left shadow-md ring-1 ring-teal-500/20 backdrop-blur-md transition active:scale-[0.98]"
+          >
+            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl bg-teal-50 text-teal-600">
+              <Footprints className="h-4 w-4" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[12.5px] font-semibold text-slate-900">
+                {needConfirmCount > 0 ? `${needConfirmCount} 处急需路人顺手确认` : '顺手确认现在能不能走'}
+              </span>
+              <span className="block truncate text-[10.5px] text-slate-500">
+                {processingCount > 0 ? `${processingCount} 处处理中 · ` : ''}帮视障朋友看一眼路况
+              </span>
+            </span>
+            <ChevronRight className="h-4 w-4 shrink-0 text-teal-600" />
+          </button>
+        )}
+        <Link
+          to="/tasks"
+          className="pointer-events-auto inline-flex h-[46px] shrink-0 items-center gap-1 rounded-2xl bg-brand px-3 text-[12px] font-semibold text-white shadow-md shadow-brand/25 transition active:scale-95"
+          aria-label="打开问题处理台"
+        >
+          <Wrench className="h-3.5 w-3.5" />
+          处理台
+        </Link>
+      </div>
       <div
-        className="absolute bottom-8 left-3.5 z-10 flex items-center gap-3 rounded-full bg-white/92 px-3 py-1.5 text-[11px] font-medium text-slate-600 shadow-md ring-1 ring-slate-900/5 backdrop-blur-md"
+        className="absolute bottom-8 left-3.5 z-10 flex items-center gap-2 rounded-full bg-white/92 px-2.5 py-1.5 text-[10.5px] font-medium text-slate-600 shadow-md ring-1 ring-slate-900/5 backdrop-blur-md"
         aria-label="状态图例"
       >
         {Object.entries(STATUS_TEXT).map(([k, t]) => (
-          <span key={k} className="inline-flex items-center gap-1">
+          <span key={k} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
             <i className="inline-block h-2 w-2 rounded-full" style={{ background: STATUS_COLOR[k as Issue['status']] }} />
             {t}
           </span>
@@ -219,13 +269,16 @@ export function ClusterSheet({ items, onClose }: { items: Issue[]; onClose: () =
             <Link to={`/issue/${item.id}`} className="flex items-center gap-2.5 py-2.5 active:bg-slate-50">
               <img src={assetUrl(item.photo)} alt={item.title} width={48} height={48} className="h-12 w-12 shrink-0 rounded-lg bg-slate-100 object-cover" loading="lazy" />
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <StatusBadge status={item.status} />
-                  {item.aiVerifiedFixed && (
+                  {item.aiVerifiedFixed && item.status === 'fixed' && (
                     <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
                       <ShieldCheck className="h-3 w-3" />
                       AI 验真
                     </span>
+                  )}
+                  {shouldShowPassPill(item) && (
+                    <PassabilityPill passStatus={item.passStatus} passAt={item.passAt} passNearby={item.passNearby} compact />
                   )}
                   <span className="truncate text-[11px] text-slate-500">{item.category}</span>
                 </div>
@@ -240,7 +293,28 @@ export function ClusterSheet({ items, onClose }: { items: Issue[]; onClose: () =
   );
 }
 
-export function IssuePreviewCard({ issue, onClose }: { issue: Issue; onClose: () => void }) {
+export function IssuePreviewCard({
+  issue,
+  onClose,
+  onQuickPassability,
+}: {
+  issue: Issue;
+  onClose: () => void;
+  onQuickPassability?: (issueId: string, status: 'passable' | 'blocked') => Promise<void>;
+}) {
+  const [busyStatus, setBusyStatus] = useState<'passable' | 'blocked' | null>(null);
+  const showPassPill = shouldShowPassPill(issue);
+
+  async function trigger(status: 'passable' | 'blocked') {
+    if (!onQuickPassability || busyStatus) return;
+    setBusyStatus(status);
+    try {
+      await onQuickPassability(issue.id, status);
+    } finally {
+      setBusyStatus(null);
+    }
+  }
+
   return (
     <div className="sheet-up absolute inset-x-3.5 bottom-8 z-20 rounded-2xl bg-white p-3 shadow-xl ring-1 ring-slate-900/5">
       <button
@@ -255,11 +329,14 @@ export function IssuePreviewCard({ issue, onClose }: { issue: Issue; onClose: ()
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <StatusBadge status={issue.status} />
-            {issue.aiVerifiedFixed && (
+            {issue.aiVerifiedFixed && issue.status === 'fixed' && (
               <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">
                 <ShieldCheck className="h-3 w-3" />
                 AI 核验已整改
               </span>
+            )}
+            {showPassPill && (
+              <PassabilityPill passStatus={issue.passStatus} passAt={issue.passAt} passNearby={issue.passNearby} compact />
             )}
             <span className="truncate text-[11px] text-slate-500">{issue.category}</span>
           </div>
@@ -268,12 +345,45 @@ export function IssuePreviewCard({ issue, onClose }: { issue: Issue; onClose: ()
             <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             <span className="truncate">{issue.address || `${issue.lat.toFixed(5)}, ${issue.lng.toFixed(5)}`}</span>
           </p>
-          <span className="mt-1 inline-flex items-center text-[12px] font-medium text-brand">
-            查看详情与反映文本
-            <ChevronRight className="h-3.5 w-3.5" />
-          </span>
         </div>
       </Link>
+      <div className="mt-2.5 flex items-center gap-1.5 border-t border-slate-100 pt-2.5">
+        {issue.status !== 'fixed' && onQuickPassability && (
+          <>
+            <button
+              type="button"
+              disabled={busyStatus !== null}
+              onClick={() => trigger('passable')}
+              aria-label={`确认「${issue.title}」现在可以走了`}
+              className="inline-flex min-h-10 flex-1 items-center justify-center gap-1 rounded-xl bg-teal-600 px-2.5 py-2 text-[12px] font-semibold text-white active:bg-teal-700 disabled:opacity-50"
+            >
+              {busyStatus === 'passable' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+              现在可以走了
+            </button>
+            <button
+              type="button"
+              disabled={busyStatus !== null}
+              onClick={() => trigger('blocked')}
+              aria-label={`确认「${issue.title}」目前仍挡道`}
+              className="inline-flex min-h-10 items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50/70 px-2.5 py-2 text-[12px] font-semibold text-rose-700 active:bg-rose-100 disabled:opacity-50"
+            >
+              {busyStatus === 'blocked' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <AlertCircle className="h-3.5 w-3.5" />}
+              仍挡道
+            </button>
+          </>
+        )}
+        <Link
+          to={`/issue/${issue.id}`}
+          className={`inline-flex min-h-10 items-center justify-center gap-0.5 rounded-xl px-3 py-2 text-[12px] font-semibold ${
+            issue.status !== 'fixed' && onQuickPassability
+              ? 'border border-brand/25 bg-brand-soft/60 text-brand'
+              : 'w-full bg-brand-soft/60 text-brand'
+          }`}
+        >
+          处理与详情
+          <ChevronRight className="h-3.5 w-3.5" />
+        </Link>
+      </div>
     </div>
   );
 }

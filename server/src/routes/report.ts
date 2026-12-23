@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AI_MOCK, CATEGORIES, summarizeCity } from '../ai.js';
-import { db, type IssueRow } from '../db.js';
+import { db, HANDLED_UPDATE_TYPES_SQL, type IssueRow } from '../db.js';
 import { now } from '../lib/http.js';
 import { ISSUE_SELECT, publicIssue } from '../lib/issues.js';
 
@@ -39,16 +39,18 @@ reportRoutes.get('/api/stats', (c) => {
     .prepare(
       `SELECT
         (SELECT COUNT(*) FROM issues WHERE hidden = 0) AS issues,
+        (SELECT COUNT(*) FROM issues WHERE hidden = 0 AND status = 'processing') AS processing,
         (SELECT COUNT(*) FROM issues WHERE hidden = 0 AND status = 'fixed') AS fixed,
         (SELECT COUNT(*) FROM confirmations c JOIN issues i ON i.id = c.issue_id WHERE i.hidden = 0) AS confirmations,
+        (SELECT COUNT(*) FROM updates up JOIN issues i ON i.id = up.issue_id WHERE up.type IN ('passable','still_blocked') AND i.hidden = 0) AS passChecks,
         (SELECT COUNT(DISTINCT city) FROM issues WHERE hidden = 0 AND city <> '') AS cities,
-        (SELECT COUNT(*) FROM users WHERE is_guest = 0) AS users`,
+        (SELECT COUNT(*) FROM users WHERE is_guest = 0 AND id <> 'system_admin') AS users`,
     )
     .get();
   return c.json(s);
 });
 
-/** 排行榜：使用预聚合 CTE 替代每行 4 次相关子查询，显著降低大数据量下的查询延迟 */
+/** 排行榜：使用预聚合 CTE 与 POINTS_SQL 保持严格一致，城市榜同时纳入该城标记与参与处理的活跃体检官 */
 reportRoutes.get('/api/leaderboard', (c) => {
   const city = c.req.query('city') || '';
   const users = db
@@ -65,29 +67,53 @@ reportRoutes.get('/api/leaderboard', (c) => {
           WHERE i.hidden = 0 GROUP BY i.user_id
         ),
         report_pts AS (
-          SELECT up.user_id, COUNT(*) AS cnt
+          SELECT up.user_id, COUNT(DISTINCT up.issue_id) AS cnt
           FROM updates up JOIN issues i ON i.id = up.issue_id
           WHERE up.type = 'reported' AND i.hidden = 0 GROUP BY up.user_id
         ),
+        pass_pts AS (
+          SELECT up.user_id, COUNT(DISTINCT up.issue_id) AS cnt
+          FROM updates up JOIN issues i ON i.id = up.issue_id
+          WHERE up.type IN ('passable','still_blocked') AND i.user_id <> up.user_id AND i.hidden = 0 GROUP BY up.user_id
+        ),
+        handle_pts AS (
+          SELECT up.user_id, COUNT(DISTINCT up.issue_id) AS cnt
+          FROM updates up JOIN issues i ON i.id = up.issue_id
+          WHERE up.type IN ('claimed','processing') AND i.user_id <> up.user_id AND i.hidden = 0 GROUP BY up.user_id
+        ),
         recheck_pts AS (
-          SELECT up.user_id, COUNT(*) AS cnt
+          SELECT up.user_id, COUNT(DISTINCT up.issue_id) AS cnt
           FROM updates up JOIN issues i ON i.id = up.issue_id
           WHERE up.type IN ('fixed','recheck','fixed_claim') AND i.hidden = 0 GROUP BY up.user_id
+        ),
+        handled_city AS (
+          SELECT up.user_id, COUNT(DISTINCT up.issue_id) AS cnt
+          FROM updates up JOIN issues i ON i.id = up.issue_id
+          WHERE i.hidden = 0
+            AND (@city = '' OR i.city = @city)
+            AND up.type IN (${HANDLED_UPDATE_TYPES_SQL})
+          GROUP BY up.user_id
         )
        SELECT u.id, u.nickname,
               COALESCE(ip.all_cnt, 0) * 10
                 + COALESCE(cp.cnt, 0) * 2
                 + COALESCE(rp.cnt, 0) * 5
+                + COALESCE(pp.cnt, 0) * 3
+                + COALESCE(hp.cnt, 0) * 10
                 + COALESCE(rc.cnt, 0) * 20 AS points,
-              COALESCE(ip.city_cnt, 0) AS issues
+              COALESCE(ip.city_cnt, 0) AS issues,
+              COALESCE(hc.cnt, 0) AS handled
        FROM users u
        LEFT JOIN issue_pts ip ON ip.user_id = u.id
        LEFT JOIN confirm_pts cp ON cp.user_id = u.id
        LEFT JOIN report_pts rp ON rp.user_id = u.id
+       LEFT JOIN pass_pts pp ON pp.user_id = u.id
+       LEFT JOIN handle_pts hp ON hp.user_id = u.id
        LEFT JOIN recheck_pts rc ON rc.user_id = u.id
-       WHERE u.is_guest = 0
-         AND (@city = '' OR COALESCE(ip.city_cnt, 0) > 0)
-         AND (COALESCE(ip.all_cnt, 0) * 10 + COALESCE(cp.cnt, 0) * 2 + COALESCE(rp.cnt, 0) * 5 + COALESCE(rc.cnt, 0) * 20) > 0
+       LEFT JOIN handled_city hc ON hc.user_id = u.id
+       WHERE u.is_guest = 0 AND u.id <> 'system_admin'
+         AND (@city = '' OR COALESCE(ip.city_cnt, 0) > 0 OR COALESCE(hc.cnt, 0) > 0)
+         AND (COALESCE(ip.all_cnt, 0) * 10 + COALESCE(cp.cnt, 0) * 2 + COALESCE(rp.cnt, 0) * 5 + COALESCE(pp.cnt, 0) * 3 + COALESCE(hp.cnt, 0) * 10 + COALESCE(rc.cnt, 0) * 20) > 0
        ORDER BY points DESC
        LIMIT 50`,
     )
@@ -113,8 +139,8 @@ reportRoutes.get('/api/report', async (c) => {
   const w = where.join(' AND ');
   const total = db
     .prepare(
-      `SELECT COUNT(*) AS n, SUM(status='fixed') AS fixed, SUM(status='reported') AS reported,
-              SUM(severity=3) AS severe, COUNT(DISTINCT user_id) AS users
+      `SELECT COUNT(*) AS n, SUM(status='fixed') AS fixed, SUM(status='processing') AS processing,
+              SUM(status='reported') AS reported, SUM(severity=3) AS severe, COUNT(DISTINCT user_id) AS users
        FROM issues WHERE ${w}`,
     )
     .get(...params) as Record<string, number>;
@@ -130,7 +156,7 @@ reportRoutes.get('/api/report', async (c) => {
 
   let summary = '';
   if (total.n > 0) {
-    const key = `${scope}:${total.n}:${total.fixed}`;
+    const key = `${scope}:${total.n}:${total.fixed}:${total.processing || 0}`;
     const cached = db.prepare('SELECT summary, created_at FROM report_cache WHERE key = ?').get(key) as
       | { summary: string; created_at: number }
       | undefined;

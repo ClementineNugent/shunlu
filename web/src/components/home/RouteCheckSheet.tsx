@@ -1,7 +1,7 @@
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Route, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { assetUrl } from '../../lib/api';
+import { assetUrl, isTrustedPassableForSafety, PASSABILITY_ROUTE_MS } from '../../lib/api';
 import {
   formatMetersZh,
   MOBILITY_PROFILES,
@@ -11,7 +11,7 @@ import {
   type RoutePoint,
 } from '../../lib/route';
 import CategoryIcon from '../CategoryIcon';
-import { StatusBadge } from '../IssueCard';
+import { PassabilityPill, StatusBadge } from '../IssueCard';
 import SpeakButton from '../SpeakButton';
 
 type Props = {
@@ -146,6 +146,7 @@ export default function RouteCheckSheet({
           <div className="mt-2">
             <button
               type="button"
+              aria-expanded={expanded}
               onClick={() => setExpanded((v) => !v)}
               className="flex w-full items-center justify-between py-1 text-[12px] font-semibold text-slate-600"
             >
@@ -163,10 +164,11 @@ export default function RouteCheckSheet({
                     <button
                       type="button"
                       onClick={() => onFocusObstacle?.(obs)}
-                      className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold text-white ${
+                      className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-[11px] font-bold text-white ${
                         obs.priority === 'critical' ? 'bg-red-600 ring-2 ring-red-200' : 'bg-amber-500 ring-2 ring-amber-100'
                       }`}
                       title="在地图上定位该路障"
+                      aria-label={`在地图上定位第 ${idx + 1} 处路障：${obs.title}`}
                     >
                       {idx + 1}
                     </button>
@@ -193,6 +195,17 @@ export default function RouteCheckSheet({
                             <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-red-700">重点提醒</span>
                           )}
                           <StatusBadge status={obs.status} />
+                          <PassabilityPill
+                            passStatus={
+                              obs.passStatus === 'passable' && !isTrustedPassableForSafety(obs, PASSABILITY_ROUTE_MS)
+                                ? ''
+                                : obs.passStatus
+                            }
+                            passAt={obs.passAt}
+                            passNearby={obs.passNearby}
+                            windowMs={PASSABILITY_ROUTE_MS}
+                            compact
+                          />
                         </div>
                         <p className="mt-0.5 truncate text-[13px] font-semibold text-slate-900">{obs.title}</p>
                         <p className="flex items-center gap-1 truncate text-[11px] text-slate-500">
