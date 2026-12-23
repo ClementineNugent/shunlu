@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'web/**'
+      - 'shared/**'
       - 'version.json'
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:

@@ -26,13 +26,15 @@ export default function Tasks() {
   const [onlyMyCity, setOnlyMyCity] = useState(false);
   const [data, setData] = useState<ActionableResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [revision, setRevision] = useState(0);
   const [busyKey, setBusyKey] = useState('');
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [roleLabel, setRoleLabel] = useState<HandlerRole>('热心路人');
   const [claimNote, setClaimNote] = useState('');
   const loadCtrlRef = useRef<AbortController | null>(null);
 
-  const load = useCallback(() => {
+  const load = useCallback((offset = 0) => {
     loadCtrlRef.current?.abort();
     const ctrl = new AbortController();
     loadCtrlRef.current = ctrl;
@@ -44,29 +46,41 @@ export default function Tasks() {
     }
     if (filter) q.set('status', filter);
     q.set('limit', '60');
+    if (offset) q.set('offset', String(offset));
+    setLoadError('');
     setLoading(true);
     api<ActionableResponse>(`/api/issues/actionable?${q}`, { signal: ctrl.signal })
       .then((res) => {
-        if (!ctrl.signal.aborted) setData(res);
+        if (ctrl.signal.aborted) return;
+        setData(prev => {
+          if (!offset || !prev) return res;
+          // 翻页期间任务状态可能变化，按点位 ID 去重，保留最新返回的详情。
+          const seen = new Map(prev.items.map(i => [i.id, i]));
+          for (const item of res.items) seen.set(item.id, item);
+          return { ...res, items: [...seen.values()] };
+        });
       })
       .catch((e) => {
-        if (!ctrl.signal.aborted) toast(e.message);
+        if (!ctrl.signal.aborted) setLoadError(e.message || '加载失败，请重试');
       })
       .finally(() => {
         if (loadCtrlRef.current === ctrl) setLoading(false);
       });
-  }, [userGeo?.lat, userGeo?.lng, userGeo?.city, onlyMyCity, filter, toast]);
+  }, [userGeo?.lat, userGeo?.lng, userGeo?.city, onlyMyCity, filter]);
 
   useEffect(() => {
+    setData(null);
+    setClaimingId(null);
+    setClaimNote('');
     load();
     return () => loadCtrlRef.current?.abort();
-  }, [load]);
+  }, [load, revision]);
 
   async function quickPassability(item: ActionableIssue, status: 'passable' | 'blocked') {
     setBusyKey(`pass:${item.id}:${status}`);
     try {
       const r = await submitPassability(item.id, status);
-      if (r) load();
+      if (r) setRevision(v => v + 1);
     } finally {
       setBusyKey('');
     }
@@ -92,7 +106,7 @@ export default function Tasks() {
       toast(r.message || (isProgress ? '已更新处理进展' : '已认领处理，状态已更新为「处理中」'));
       setClaimingId(null);
       setClaimNote('');
-      load();
+      setRevision(v => v + 1);
     } catch (e) {
       toast((e as Error).message);
     } finally {
@@ -260,6 +274,17 @@ export default function Tasks() {
             onSubmitClaim={() => submitQuickClaim(item)}
           />
         ))}
+        {loadError && <p role="alert" className="text-center text-sm text-rose-700">{loadError}</p>}
+        {(data?.nextOffset != null || loadError) && (
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => load(data?.nextOffset ?? 0)}
+            className="min-h-11 w-full rounded-xl border border-brand/20 bg-white text-sm font-semibold text-brand disabled:opacity-60"
+          >
+            {loading ? '加载中…' : loadError ? '重新加载' : '加载更多任务'}
+          </button>
+        )}
       </div>
     </div>
   );

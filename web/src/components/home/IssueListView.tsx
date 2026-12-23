@@ -1,7 +1,7 @@
 import { Camera, ChevronRight, Footprints, List, Map as MapIcon, MapPin, Route, Search, Wrench, X } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import type { Issue } from '../../lib/api';
+import { shouldShowPassPill, type Issue } from '../../lib/api';
 import { distanceMeters } from '../../lib/geo';
 import type { MobilityProfile, RouteCheckResult, RoutePoint } from '../../lib/route';
 import CategoryIcon from '../CategoryIcon';
@@ -20,6 +20,11 @@ type Props = {
   categories: string[];
   sortBy: 'latest' | 'nearest';
   shown: Issue[];
+  total: number;
+  loading: boolean;
+  error: string;
+  hasMore: boolean;
+  onLoadMore: () => void;
   routeSession: { id: string; origin: RoutePoint; destination: RoutePoint; report: RouteCheckResult } | null;
   profile: MobilityProfile;
   onViewChange: (v: 'map' | 'list') => void;
@@ -45,6 +50,11 @@ export default function IssueListView({
   categories,
   sortBy,
   shown,
+  total,
+  loading,
+  error,
+  hasMore,
+  onLoadMore,
   routeSession,
   profile,
   onViewChange,
@@ -58,14 +68,14 @@ export default function IssueListView({
   needConfirmCount = 0,
   processingCount = 0,
 }: Props) {
-  // 仅合并同位置（60m 内）且同类别、同整改态的重复上报，不同类型隐患绝不互相吞并
+  // 只合并附近风险和处理状态一致的记录，避免通行提示遮住受阻提醒。
   const grouped = useMemo(() => {
-    const groups: { rep: Issue; count: number; totalConfirm: number }[] = [];
+    const groups: { rep: Issue; count: number; totalConfirm: number; pass: Issue['passStatus'] | null }[] = [];
     for (const item of shown) {
-      const isFixed = item.status === 'fixed';
+      const pass = shouldShowPassPill(item) ? item.passStatus : null;
       let hit: (typeof groups)[number] | null = null;
       for (const g of groups) {
-        if ((g.rep.status === 'fixed') !== isFixed) continue;
+        if (g.rep.status !== item.status || g.rep.severity !== item.severity || g.pass !== pass) continue;
         if (item.category !== g.rep.category) continue;
         const d = distanceMeters(item, g.rep);
         if (d <= 60) {
@@ -77,7 +87,7 @@ export default function IssueListView({
         hit.count += 1;
         hit.totalConfirm += item.confirmCount;
       } else {
-        groups.push({ rep: item, count: 1, totalConfirm: item.confirmCount });
+        groups.push({ rep: item, count: 1, totalConfirm: item.confirmCount, pass });
       }
     }
     return groups;
@@ -223,8 +233,8 @@ export default function IssueListView({
         {grouped.length > 0 && (
           <div className="flex items-center justify-between px-0.5 text-[12px]">
             <span className="text-slate-500">
-              共 {grouped.length} 处记录
-              {shown.length > grouped.length ? `（已合并 ${shown.length} 条上报）` : ''}
+              {shown.length < total ? `已加载 ${shown.length}/${total} 条` : `共 ${shown.length} 条`}
+              {shown.length > grouped.length && ` · 合并为 ${grouped.length} 处`}
             </span>
             <div className="inline-flex rounded-full bg-slate-200/70 p-0.5 font-medium">
               <button
@@ -243,7 +253,7 @@ export default function IssueListView({
           </div>
         )}
 
-        {grouped.length === 0 && (
+        {!loading && !error && grouped.length === 0 && (
           <div className="flex flex-col items-center py-20 text-center">
             <div className="grid h-14 w-14 place-items-center rounded-2xl bg-brand-soft text-brand">
               {kw ? <Search className="h-7 w-7" /> : <MapPin className="h-7 w-7" />}
@@ -274,6 +284,13 @@ export default function IssueListView({
             </div>
           ))}
         </div>
+        {loading && <p role="status" className="py-4 text-center text-sm text-slate-500">正在加载路障…</p>}
+        {error && <p role="alert" className="text-center text-sm text-rose-700">{error}</p>}
+        {!loading && (hasMore || error) && (
+          <button type="button" onClick={onLoadMore} className="w-full rounded-xl bg-white py-3 text-sm font-semibold text-brand ring-1 ring-slate-200">
+            {error ? '重新加载' : '加载更多路障'}
+          </button>
+        )}
       </div>
     </div>
   );

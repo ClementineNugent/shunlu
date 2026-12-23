@@ -102,12 +102,12 @@ export function LandingHeader({ appUrl }: { appUrl: (path?: string) => string })
 export function HeroSection({
   appUrl,
   proofLine,
-  stats,
+  demo,
   heroRows,
 }: {
   appUrl: (path?: string) => string;
   proofLine: string;
-  stats: LandingStats | null;
+  demo: boolean;
   heroRows: HeroRow[];
 }) {
   return (
@@ -152,7 +152,7 @@ export function HeroSection({
                   <i />
                   <i />
                 </span>
-                <span>顺路 · 长春市无障碍地图</span>
+                <span>顺路 · {demo ? '无障碍地图示例' : '近期路障'}</span>
               </div>
               <div className="sl-win__body">
                 <div className="sl-side">
@@ -184,13 +184,13 @@ export function HeroSection({
                 </div>
                 <div className="sl-main">
                   <div className="sl-main__head">
-                    <h4>市民实拍记录</h4>
+                    <h4>{demo ? '路障示例' : '市民实拍记录'}</h4>
                     <span className="sl-btn">示例图试玩</span>
                   </div>
                   <div className="sl-tabs">
-                    <span className="is-on">全部 {stats ? stats.issues : 12}</span>
+                    <span className="is-on">全部 {heroRows.length}</span>
                     <span>待反映</span>
-                    <span>已整改 {stats ? stats.fixed : 3}</span>
+                    <span>已整改 {heroRows.filter(r => r.status === 'fixed').length}</span>
                   </div>
                   <div className="sl-rows">
                     {heroRows.map((row) => (
@@ -229,7 +229,7 @@ export function HeroSection({
             </div>
             <div className="ly-piece ly-piece--note sl-card" aria-hidden="true">
               <div className="sl-card__row">
-                <h5>qwen3-vl-plus 识别完成</h5>
+                <h5>qwen3-vl-plus 识别示例</h5>
                 <span className="sl-chip">已脱敏</span>
               </div>
               <div className="sl-note__line">
@@ -258,9 +258,9 @@ export function HeroSection({
   );
 }
 
-export function ProductFrameSection({ appUrl, stats }: { appUrl: (path?: string) => string; stats: LandingStats | null }) {
-  const totalCount = stats ? stats.issues : 12;
-  const fixedCount = stats ? stats.fixed : 3;
+export function ProductFrameSection({ appUrl }: { appUrl: (path?: string) => string }) {
+  const totalCount = APP_FRAME_ROWS.length;
+  const fixedCount = APP_FRAME_ROWS.filter(r => r.status === '已整改').length;
   const openCount = Math.max(0, totalCount - fixedCount);
   return (
     <section className="section ground-surface" id="product" aria-labelledby="product-h">
@@ -290,7 +290,7 @@ export function ProductFrameSection({ appUrl, stats }: { appUrl: (path?: string)
                   <i />
                 </span>
                 <span className="ui-win__crumb">
-                  顺路 <i>/</i> <b>长春市点位</b>
+                  顺路 <i>/</i> <b>长春市点位示例</b>
                 </span>
                 <span className="ui-spacer" />
                 <span className="ui-win__search" aria-hidden="true">

@@ -38,7 +38,7 @@
 
 ```bash
 # 1. 安装依赖
-npm install
+npm ci
 
 # 2. 配置环境变量（可选；不配置也能以 AI 模拟模式 + 列表模式运行）
 cp .env.example .env
@@ -49,17 +49,35 @@ npm run dev
 ```
 
 启动后访问：
-- 前端 H5：`http://localhost:5173`
+- 前端 H5：`http://localhost:5173/app`（根路径为官网下载页）
 - 后端 API：`http://localhost:8787`
 - 管理后台：`http://localhost:5173/admin`
 
-运行类型检查、核心模块单元测试与全链路安全/功能冒烟测试（冒烟测试需先启动后端服务）：
+从仓库根目录运行检查。单元测试和数据库回归测试不需要启动服务，新建的测试数据只保存在内存中。
 
 ```bash
-npm run typecheck -w server
-npm test -w server
-npm run smoke -w server
+npm test       # 核心规则和 SQLite 查询回归测试
+npm run check  # 后端类型检查、测试、前端类型检查与生产构建
 ```
+
+全链路测试另行运行 `npm run smoke -w server`。请先在独立的测试副本启动后端，留空 `DASHSCOPE_API_KEY`，以便使用模拟 AI。测试默认连接 `http://localhost:8787`，会创建测试账号、上传照片并修改记录。不要连接生产环境。若要覆盖后台处置流程，在测试进程设置与该副本 `ADMIN_PASSWORD` 相同的 `SMOKE_ADMIN_PASSWORD`。
+
+### 随手拍与位置确认
+
+- 上报使用本次定位、照片中的拍摄坐标或手动选定的地点。如果定位失败且照片没有位置信息，可在确认页搜索地点并点选结果。有地图时还可以拖动地图微调图钉。更改位置或类别会重新检查附近记录。
+- 未配置 `DASHSCOPE_API_KEY` 时，识别结果来自模拟数据，照片不会自动打码。请使用测试照片或示例试玩。示例试玩无需定位，不会新增地图记录。
+
+### 路况与工单的区别
+
+- 工单状态记录处理进度。已整改点位在近 24 小时内再次收到“仍挡道”反馈时，路线会提示复发，工单仍保持已整改，直到有人正式重开。列表中的通行提示保留 48 小时。
+- 前后端共用 `shared/` 中的通行判断和语音摘要规则。路线服务不可用时，页面和播报都会说明是直线估算。没有上报记录并不能证明道路畅通。
+- 处理台可继续加载下一页。`GET /api/issues/actionable` 返回 `nextOffset`，为 `null` 时已到末页。后续请求把它作为 `offset` 传入，保持位置、城市、状态和页大小不变。任务有新增或状态变化时，刷新后可查看最新排序。
+
+### 首页查询与城市报告
+
+- 列表每次加载 60 条。地图按中心距离取最近的 300 条，拖动后重新查询。关键词、分类和距离排序均作用于全部公开记录。列表合并 60 米内同类上报时，会保留不同处理阶段、风险等级或通行提示的记录。
+- `GET /api/issues?paged=1&q=盲道&limit=60&offset=0` 返回 `items`、`total` 和 `nextOffset`。可叠加 `city`、`category`、`status`。按距离查询时同时传入 `sort=nearest`、`lat` 和 `lng`。单页上限为 1,000 条。省略 `paged=1` 时仍返回数组，兼容旧客户端。
+- `GET /api/issues/cities` 返回每座城市的公开记录数及最近发布点位的坐标。全国报告按城市和区县分组，同名区县分开统计。分享链接用 `/report?scope=all` 指定全国，用 `/report?city=北京市&district=朝阳区` 指定区县。打开链接时会读取该范围的最新统计。
 
 ## 申请 API Key 指引
 
@@ -79,6 +97,8 @@ npm run build
 # 启动后端（自动托管 web/dist 与 /uploads）
 npm start
 ```
+
+向 `main` 提交代码前请先运行 `npm run check`，向该分支提交的 PR 也会自动执行相同检查。服务端部署流程在拉取新版本前为现有 SQLite 数据库创建在线备份，备份失败会中止发布。仅修改 `shared/` 中的共用规则也会触发服务端部署与 APK 构建。
 
 建议使用香港/海外服务器 + 域名 + Caddy 反向代理到 `127.0.0.1:8787` 自动签发 HTTPS 证书（浏览器调用摄像头和定位接口需要 HTTPS）。服务端限流默认读取本地反代追加在 `X-Forwarded-For` 右侧的真实客户端 IP（多级反代可通过 `TRUST_PROXY_HOPS` 调整），部署前务必在 `.env` 中配置非默认的 `ADMIN_PASSWORD`。
 

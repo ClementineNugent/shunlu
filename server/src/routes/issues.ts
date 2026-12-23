@@ -5,8 +5,8 @@ import { CATEGORIES, generateReport, type Analysis } from '../ai.js';
 import { db, type IssueRow } from '../db.js';
 import { reverseGeocode } from '../geo.js';
 import { parseManualRegions, pixelate, readImageSize, saveImage, UPLOAD_DIR } from '../image.js';
-import { clientIp, GUEST_DAILY_ISSUES, isValidLatLng, now, rateLimit, uid } from '../lib/http.js';
-import { findNearbyDuplicates, ISSUE_SELECT, latestReopenTs, publicIssue, queryActionableIssues } from '../lib/issues.js';
+import { clientIp, GUEST_DAILY_ISSUES, isValidLatLng, now, parseCoordinate, rateLimit, uid } from '../lib/http.js';
+import { browseIssues, findNearbyDuplicates, ISSUE_SELECT, latestReopenTs, publicIssue, queryActionableIssues } from '../lib/issues.js';
 import { removeUploadQuietly, runTxWithPhotoCleanup } from '../lib/media.js';
 import { getUser, isAdmin } from '../lib/session.js';
 
@@ -15,8 +15,8 @@ export const issueRoutes = new Hono();
 // ---------- 50 米内同位置自动防重复检测 ----------
 issueRoutes.get('/api/issues/nearby', (c) => {
   if (!rateLimit(`nearby:${clientIp(c)}`, 120, 600_000)) return c.json({ error: '请求过于频繁' }, 429);
-  const lat = Number(c.req.query('lat'));
-  const lng = Number(c.req.query('lng'));
+  const lat = parseCoordinate(c.req.query('lat'));
+  const lng = parseCoordinate(c.req.query('lng'));
   if (!isValidLatLng(lat, lng)) return c.json({ error: '坐标无效' }, 400);
   const radius = Number(c.req.query('radius')) || 50;
   const category = c.req.query('category') || undefined;
@@ -35,13 +35,16 @@ issueRoutes.get('/api/issues/nearby', (c) => {
 // ---------- 附近待顺手确认 & 问题处理台聚合清单 ----------
 issueRoutes.get('/api/issues/actionable', (c) => {
   if (!rateLimit(`actionable:${clientIp(c)}`, 120, 600_000)) return c.json({ error: '请求过于频繁' }, 429);
-  const rawLat = c.req.query('lat');
-  const rawLng = c.req.query('lng');
-  const lat = rawLat !== undefined && rawLat !== '' ? Number(rawLat) : null;
-  const lng = rawLng !== undefined && rawLng !== '' ? Number(rawLng) : null;
-  const validPos = lat !== null && lng !== null && isValidLatLng(lat, lng);
+  const lat = parseCoordinate(c.req.query('lat'));
+  const lng = parseCoordinate(c.req.query('lng'));
+  const validPos = isValidLatLng(lat, lng);
   const city = c.req.query('city') || undefined;
-  const status = (c.req.query('status') || '') as '' | 'pending' | 'reported' | 'processing' | 'fixed' | 'need_confirm';
+  const status = c.req.query('status') || '';
+  if (status !== '' && status !== 'pending' && status !== 'reported' && status !== 'processing' && status !== 'fixed' && status !== 'need_confirm') {
+    return c.json({ error: '处理状态无效' }, 400);
+  }
+  const offset = Number(c.req.query('offset') ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0) return c.json({ error: '分页位置无效' }, 400);
   const limit = Number(c.req.query('limit')) || 40;
   const result = queryActionableIssues({
     lat: validPos ? lat : null,
@@ -49,6 +52,7 @@ issueRoutes.get('/api/issues/actionable', (c) => {
     city,
     status,
     limit,
+    offset,
   });
   return c.json(result);
 });
@@ -80,8 +84,8 @@ issueRoutes.post('/api/issues', async (c) => {
   if (draft.is_demo) return c.json({ error: '示例图试玩仅用于预览体验，不会写入公共地图' }, 400);
   const a = JSON.parse(draft.analysis) as Analysis;
 
-  const lat = Number(body.lat);
-  const lng = Number(body.lng);
+  const lat = parseCoordinate(body.lat);
+  const lng = parseCoordinate(body.lng);
   if (!isValidLatLng(lat, lng)) return c.json({ error: '缺少有效位置信息' }, 400);
 
   const category = CATEGORIES.includes(body.category as any) ? String(body.category) : a.category;
@@ -162,19 +166,41 @@ issueRoutes.post('/api/issues', async (c) => {
   return c.json({ id });
 });
 
+// 城市导航独立聚合，不受首页当前页、关键词和分类的影响。
+issueRoutes.get('/api/issues/cities', (c) => {
+  const rows = db.prepare(`
+    WITH ranked AS (
+      SELECT city, lat, lng, COUNT(*) OVER (PARTITION BY city) AS count,
+             ROW_NUMBER() OVER (PARTITION BY city ORDER BY created_at DESC, id) AS position
+      FROM issues WHERE hidden = 0 AND city <> ''
+    )
+    SELECT city, lat, lng, count FROM ranked WHERE position = 1 ORDER BY count DESC, city
+  `).all();
+  return c.json(rows);
+});
+
 issueRoutes.get('/api/issues', (c) => {
-  const where = ['i.hidden = 0'];
-  const params: unknown[] = [];
-  const city = c.req.query('city');
-  const category = c.req.query('category');
-  const status = c.req.query('status');
-  if (city) (where.push('i.city = ?'), params.push(city));
-  if (category) (where.push('i.category = ?'), params.push(category));
-  if (status) (where.push('i.status = ?'), params.push(status));
-  const rows = db
-    .prepare(`${ISSUE_SELECT} WHERE ${where.join(' AND ')} ORDER BY i.created_at DESC LIMIT 1000`)
-    .all(...params) as IssueRow[];
-  return c.json(rows.map(publicIssue));
+  // 旧客户端继续接收数组。新客户端用 paged=1 获取分页元数据。
+  const paged = c.req.query('paged') === '1';
+  const offset = Number(c.req.query('offset') ?? 0);
+  const limit = Number(c.req.query('limit') ?? (paged ? 60 : 1000));
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 1000) {
+    return c.json({ error: '分页参数无效' }, 400);
+  }
+  const sort = c.req.query('sort') || 'latest';
+  if (sort !== 'latest' && sort !== 'nearest') return c.json({ error: '排序方式无效' }, 400);
+  let origin;
+  if (sort === 'nearest') {
+    const lat = parseCoordinate(c.req.query('lat'));
+    const lng = parseCoordinate(c.req.query('lng'));
+    if (!isValidLatLng(lat, lng)) return c.json({ error: '距离排序需要有效的位置' }, 400);
+    origin = { lat, lng };
+  }
+  const result = browseIssues({
+    city: c.req.query('city'), category: c.req.query('category'), status: c.req.query('status'),
+    keyword: c.req.query('q')?.trim() || '', origin, limit, offset,
+  });
+  return c.json(paged ? result : result.items);
 });
 
 issueRoutes.get('/api/issues/:id', (c) => {

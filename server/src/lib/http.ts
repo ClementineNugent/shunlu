@@ -12,6 +12,12 @@ export const GUEST_HANDLE_IP_HOURLY = 20;
 
 const RESERVED_NICKNAMES = new Set(['顺路管理员', '系统管理员', '平台管理员', '管理员', 'admin', 'administrator', 'system']);
 
+/** 空字段和 null 都表示缺失，不能被 Number 解释成赤道或本初子午线。 */
+export function parseCoordinate(value: unknown): number {
+  if (typeof value === 'number') return value;
+  return typeof value === 'string' && value.trim() ? Number(value) : NaN;
+}
+
 export function isValidLatLng(lat: number, lng: number): boolean {
   return (
     Number.isFinite(lat) &&

@@ -26,6 +26,11 @@ type Props = {
   inline?: boolean;
 };
 
+function numberClass(obs: RouteObstacle) {
+  const color = obs.priority === 'critical' ? 'bg-red-600 ring-red-200' : 'bg-amber-500 ring-amber-100';
+  return `grid h-7 w-7 shrink-0 place-items-center rounded-full text-[11px] font-bold text-white ring-2 ${color}`;
+}
+
 function shortEndpoint(label: string) {
   const noProv = label.replace(/^(中国)?[^市区县]{1,6}省/, '');
   const noCity = noProv.replace(/^[^市区县]{2,6}市(?=.{3,})/, '');
@@ -89,9 +94,8 @@ export default function RouteCheckSheet({
             <span className="shrink-0 text-slate-400">→</span>
             <span className="min-w-0 flex-1 truncate">{shortEndpoint(destination.label)}</span>
           </div>
-          <p className="mt-0.5 truncate text-[11px] text-slate-500">
-            步行约 {formatMetersZh(report.distanceMeters)} · 约 {report.durationMinutes} 分钟
-            {report.estimated ? '（直线估算）' : ''}
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            {report.estimated ? '直线估算' : '步行约'} {formatMetersZh(report.distanceMeters)} · 约 {report.durationMinutes} 分钟
           </p>
         </div>
         <button
@@ -138,7 +142,7 @@ export default function RouteCheckSheet({
       <div className="px-3.5 py-2.5">
         <div className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-[12.5px] leading-relaxed ${tone.box}`}>
           <StatusIcon className={`mt-0.5 h-4 w-4 shrink-0 ${tone.iconCls}`} />
-          <p className="font-medium">{report.summary}</p>
+          <p role="status" className="font-medium">{report.summary}</p>
         </div>
 
         {/* 沿途路障明细开关与去重后列表 */}
@@ -151,8 +155,8 @@ export default function RouteCheckSheet({
               className="flex w-full items-center justify-between py-1 text-[12px] font-semibold text-slate-600"
             >
               <span className="truncate">
-                沿途 {report.totalCount} 处路障
-                {mergedDupCount > 0 ? `（已合并 ${rawCount} 条重复上报）` : report.criticalCount > 0 ? `（${report.criticalCount} 处重点提醒）` : ''}
+                沿途 {report.totalCount} 处提醒
+                {mergedDupCount > 0 ? `（已合并 ${mergedDupCount} 条重复上报）` : report.criticalCount > 0 ? `（${report.criticalCount} 处重点提醒）` : ''}
               </span>
               {expanded ? <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" /> : <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />}
             </button>
@@ -161,17 +165,18 @@ export default function RouteCheckSheet({
               <ul className="mt-1 max-h-[24vh] divide-y divide-slate-100 overflow-y-auto pr-0.5">
                 {report.obstacles.map((obs, idx) => (
                   <li key={obs.id} className="flex items-center gap-2.5 py-2">
-                    <button
-                      type="button"
-                      onClick={() => onFocusObstacle?.(obs)}
-                      className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-[11px] font-bold text-white ${
-                        obs.priority === 'critical' ? 'bg-red-600 ring-2 ring-red-200' : 'bg-amber-500 ring-2 ring-amber-100'
-                      }`}
-                      title="在地图上定位该路障"
-                      aria-label={`在地图上定位第 ${idx + 1} 处路障：${obs.title}`}
-                    >
-                      {idx + 1}
-                    </button>
+                    {onFocusObstacle ? (
+                      <button
+                        type="button"
+                        onClick={() => onFocusObstacle(obs)}
+                        className={numberClass(obs)}
+                        aria-label={`在地图上定位第 ${idx + 1} 处路障：${obs.title}`}
+                      >
+                        {idx + 1}
+                      </button>
+                    ) : (
+                      <span className={numberClass(obs)} aria-hidden>{idx + 1}</span>
+                    )}
                     <Link to={`/issue/${obs.id}`} className="flex min-w-0 flex-1 items-center gap-2.5 active:opacity-80">
                       <img
                         src={assetUrl(obs.photo)}
@@ -194,7 +199,9 @@ export default function RouteCheckSheet({
                           {obs.priority === 'critical' && (
                             <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-red-700">重点提醒</span>
                           )}
-                          <StatusBadge status={obs.status} />
+                          {obs.status === 'fixed' ? (
+                            <span className="text-[11px] font-semibold text-rose-700">整改后再次受阻</span>
+                          ) : <StatusBadge status={obs.status} />}
                           <PassabilityPill
                             passStatus={
                               obs.passStatus === 'passable' && !isTrustedPassableForSafety(obs, PASSABILITY_ROUTE_MS)

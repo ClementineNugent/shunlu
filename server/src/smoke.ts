@@ -52,6 +52,7 @@ token = goodLogin.token;
 
 // 3. 私有草稿隔离校验
 const a = await ok('/api/analyze', { method: 'POST', body: form({ image: new Blob([img], { type: 'image/jpeg' }) }) });
+assert.equal(a.aiMock, (await ok('/api/config')).aiMock, '草稿必须标明是否使用模拟识别');
 const ownPhoto = await rawCall(a.photo);
 assert.equal(ownPhoto.status, 200, '本人可查看私有草稿图');
 const uB = await ok('/api/auth/register', { method: 'POST', json: { nickname: nameB, password: 'pass1234' } });
@@ -65,6 +66,11 @@ assert.equal(dupRename.status, 409, '改名不能冒用他人昵称');
 
 // 5. 提交问题 + 防绕过审核校验（附带伪造 image 不得替换审核原图，且 manualRegions 服务端叠加生效）+ 所有权删除校验
 token = uA.token;
+const missingLat = await rawCall('/api/issues', {
+  method: 'POST',
+  body: form({ draftId: a.draftId, lat: ' ', lng: '116.3975', city: '北京市' }),
+});
+assert.equal(missingLat.status, 400, '缺少坐标时不得发布或消耗草稿');
 const spoofImg = await sharp({ create: { width: 200, height: 200, channels: 3, background: '#ff0000' } }).jpeg().toBuffer();
 const created = await ok('/api/issues', {
   method: 'POST',
@@ -434,6 +440,23 @@ const meB = await ok('/api/me');
 assert.equal(meB.stats.handled, meB.handledIssues.length, '参与处理计数必须与 handledIssues 列表长度一致');
 assert.equal(meB.badges.some((b: any) => b.id === 'handler' && b.got === true), true, '应解锁顺手解困勋章');
 assert.ok(meB.handledIssues.some((x: any) => x.id === hIssue.id), '我的参与处理列表应包含该问题');
+
+// 已整改后收到新的受阻反馈，应先在路线中提示，工单仍需正式重开。
+token = uC.token;
+await ok(`/api/issues/${hIssue.id}/passability`, {
+  method: 'POST', json: { status: 'blocked', lat: ptMid.lat, lng: ptMid.lng },
+});
+const recurrenceRoute = await ok('/api/route/check', {
+  method: 'POST',
+  json: { from: { lat: 39.9300, lng: 116.4200 }, to: { lat: 39.9390, lng: 116.4200 }, profile: 'blind' },
+});
+assert.ok(recurrenceRoute.obstacles.some((o: any) => o.id === hIssue.id && o.status === 'fixed' && o.passStatus === 'blocked'));
+assert.match(recurrenceRoute.speechText, /仍挡道/);
+const firstPage = await ok('/api/issues/actionable?limit=1');
+assert.equal(firstPage.nextOffset, 1);
+const secondPage = await ok('/api/issues/actionable?limit=1&offset=1');
+assert.notEqual(firstPage.items[0].id, secondPage.items[0].id);
+assert.equal((await rawCall('/api/issues/actionable?offset=-1')).status, 400);
 
 // 12.6 访客不能直接重开；非发布者无图重开 AI 核验点位被拦截；附现场照或原发布者可重开
 token = quickGuest.token;

@@ -1,3 +1,5 @@
+import { isPassabilityFresh, isTrustedPassableForSafety, PASSABILITY_ROUTE_MS } from '../../../shared/passability.js';
+export { isPassabilityFresh, PASSABILITY_FRESH_MS, PASSABILITY_ROUTE_MS } from '../../../shared/passability.js';
 import type { IssueStatus, PassStatus } from '../db.js';
 import type { PrivacyBox } from '../image.js';
 
@@ -15,16 +17,6 @@ export type HandlerRole = (typeof HANDLER_ROLES)[number];
 export function normalizeHandlerRole(raw: unknown): HandlerRole {
   const s = String(raw || '').trim();
   return (HANDLER_ROLES as readonly string[]).includes(s) ? (s as HandlerRole) : '热心路人';
-}
-
-/** 实时通行确认在 48 小时内视为有效展示，24 小时内直接纳入出门前路线语音播报 */
-export const PASSABILITY_FRESH_MS = 48 * 3600_000;
-export const PASSABILITY_ROUTE_MS = 24 * 3600_000;
-
-export function isPassabilityFresh(passAt?: number | null, nowMs = Date.now(), windowMs = PASSABILITY_FRESH_MS): boolean {
-  if (!passAt || !Number.isFinite(passAt)) return false;
-  const age = nowMs - passAt;
-  return age >= -60_000 && age <= windowMs;
 }
 
 export type AiCompareResult = {
@@ -344,6 +336,9 @@ export function scoreActionableIssue(
     handledAt?: number | null;
     passAt?: number | null;
     passStatus?: PassStatus;
+    category?: string;
+    passNearby?: boolean;
+    passIsGuest?: boolean;
   },
   distanceMetersValue: number | null,
   nowMs = Date.now(),
@@ -371,7 +366,9 @@ export function scoreActionableIssue(
   else score += 15;
 
   // 3. 越久没有人确认通行状态，越急需回看
-  const hasFreshPass = isPassabilityFresh(issue.passAt, nowMs, PASSABILITY_ROUTE_MS);
+  const hasFreshPass = issue.passStatus === 'blocked'
+    ? isPassabilityFresh(issue.passAt, nowMs, PASSABILITY_ROUTE_MS)
+    : isTrustedPassableForSafety({ ...issue, category: issue.category ?? '' }, PASSABILITY_ROUTE_MS, nowMs);
   if (!hasFreshPass) {
     score += 28 + Math.min(48, Math.floor(hoursSinceActivity / 6) * 4);
   } else if (issue.passStatus === 'blocked') {

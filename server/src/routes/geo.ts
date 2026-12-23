@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { planWalkingRoute, reverseGeocode, searchPlaces } from '../geo.js';
-import { clientIp, isValidLatLng, rateLimit } from '../lib/http.js';
+import { clientIp, isValidLatLng, parseCoordinate, rateLimit } from '../lib/http.js';
 import { queryRouteCandidates } from '../lib/issues.js';
 import { analyzeRouteAccessibility, distanceMeters, normalizeMobilityProfile } from '../lib/spatial.js';
 
@@ -8,8 +8,8 @@ export const geoRoutes = new Hono();
 
 geoRoutes.get('/api/geocode', async (c) => {
   if (!rateLimit(`geo:${clientIp(c)}`, 120, 600_000)) return c.json({ error: '请求过于频繁' }, 429);
-  const lat = Number(c.req.query('lat'));
-  const lng = Number(c.req.query('lng'));
+  const lat = parseCoordinate(c.req.query('lat'));
+  const lng = parseCoordinate(c.req.query('lng'));
   if (!isValidLatLng(lat, lng)) return c.json({ error: '坐标无效' }, 400);
   return c.json(await reverseGeocode(lat, lng));
 });
@@ -28,10 +28,10 @@ geoRoutes.post('/api/route/check', async (c) => {
     return c.json({ error: '路线查询过于频繁，请稍后再试' }, 429);
   }
   const body = await c.req.json().catch(() => ({}));
-  const fromLat = Number(body?.from?.lat);
-  const fromLng = Number(body?.from?.lng);
-  const toLat = Number(body?.to?.lat);
-  const toLng = Number(body?.to?.lng);
+  const fromLat = parseCoordinate(body?.from?.lat);
+  const fromLng = parseCoordinate(body?.from?.lng);
+  const toLat = parseCoordinate(body?.to?.lat);
+  const toLng = parseCoordinate(body?.to?.lng);
 
   if (!isValidLatLng(fromLat, fromLng) || !isValidLatLng(toLat, toLng)) {
     return c.json({ error: '请先选择有效的起点和终点位置' }, 400);
@@ -49,7 +49,8 @@ geoRoutes.post('/api/route/check', async (c) => {
   const bufferMeters = Math.max(25, Math.min(100, Math.round(Number(body?.bufferMeters) || 55)));
 
   const route = await planWalkingRoute({ lat: fromLat, lng: fromLng }, { lat: toLat, lng: toLng });
-  const candidates = queryRouteCandidates(route.polyline, bufferMeters + 15);
-  const report = analyzeRouteAccessibility(route, candidates, profile, bufferMeters);
+  const nowMs = Date.now();
+  const candidates = queryRouteCandidates(route.polyline, bufferMeters + 15, nowMs);
+  const report = analyzeRouteAccessibility(route, candidates, profile, bufferMeters, nowMs);
   return c.json(report);
 });

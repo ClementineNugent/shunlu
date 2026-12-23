@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import { STATUS_COLOR, type Issue } from '../lib/api';
+import { isPassFresh, STATUS_COLOR, type Issue } from '../lib/api';
 import type { RouteObstacle } from '../lib/route';
 import { clusterSvg, meDotSvg, pinSvg, routeEndpointSvg, routeObstacleSvg } from './map/mapMarkers';
 
@@ -35,8 +35,13 @@ export function loadTMap(key: string): Promise<any> {
   return loader;
 }
 
+// 标记颜色表达当前通行提醒，工单状态仍由详情和时间线单独呈现。
+function markerStatus(item: Issue): Issue['status'] {
+  return item.passStatus === 'blocked' && isPassFresh(item.passAt) ? 'pending' : item.status;
+}
+
 function clusterPriorityStatus(items: Issue[]): Issue['status'] {
-  if (items.some((i) => i.status === 'pending')) return 'pending';
+  if (items.some((i) => markerStatus(i) === 'pending')) return 'pending';
   if (items.some((i) => i.status === 'reported')) return 'reported';
   if (items.some((i) => i.status === 'processing')) return 'processing';
   return 'fixed';
@@ -53,6 +58,8 @@ type Props = {
   onSelectCluster?: (issues: Issue[]) => void;
   /** 选点模式：地图中心固定一个图钉，拖动地图选择位置 */
   onCenterChange?: (c: { lat: number; lng: number }) => void;
+  /** 浏览地图时更新附近记录，保留标记聚合和路线图层。 */
+  onViewportChange?: (c: { lat: number; lng: number }) => void;
   me?: { lat: number; lng: number } | null;
   className?: string;
 };
@@ -68,6 +75,7 @@ function MapViewInner({
   onSelect,
   onSelectCluster,
   onCenterChange,
+  onViewportChange,
   me,
   className,
 }: Props) {
@@ -86,8 +94,8 @@ function MapViewInner({
   const routeObsStylesRef = useRef<Record<string, any>>({});
   const fittedRouteIdRef = useRef<string>('');
   const [error, setError] = useState('');
-  const cbRef = useRef({ onSelect, onSelectCluster, onCenterChange });
-  cbRef.current = { onSelect, onSelectCluster, onCenterChange };
+  const cbRef = useRef({ onSelect, onSelectCluster, onCenterChange, onViewportChange });
+  cbRef.current = { onSelect, onSelectCluster, onCenterChange, onViewportChange };
   const latestRef = useRef({ center, zoom, issues, me, route });
   latestRef.current = { center, zoom, issues, me, route };
 
@@ -117,7 +125,7 @@ function MapViewInner({
         const item = items[0];
         singleGeoms.push({
           id: item.id,
-          styleId: item.status,
+          styleId: markerStatus(item),
           position: new TMap.LatLng(item.lat, item.lng),
         });
         return;
@@ -221,7 +229,7 @@ function MapViewInner({
     }
 
     markersRef.current.setGeometries(
-      filteredList.map((i) => ({ id: i.id, styleId: i.status, position: new window.TMap.LatLng(i.lat, i.lng) })),
+      filteredList.map((i) => ({ id: i.id, styleId: markerStatus(i), position: new window.TMap.LatLng(i.lat, i.lng) })),
     );
   }
 
@@ -316,6 +324,7 @@ function MapViewInner({
 
   useEffect(() => {
     let destroyed = false;
+    let centerTimer = 0;
     loadTMap(tmapKey)
       .then((TMap) => {
         if (destroyed || !el.current) return;
@@ -392,13 +401,17 @@ function MapViewInner({
           geometries: [],
         });
 
-        if (cbRef.current.onCenterChange) {
-          let t = 0;
+        if (cbRef.current.onCenterChange || cbRef.current.onViewportChange) {
           map.on('center_changed', () => {
-            window.clearTimeout(t);
-            t = window.setTimeout(() => {
-              const c = map.getCenter();
-              cbRef.current.onCenterChange?.({ lat: c.getLat(), lng: c.getLng() });
+            if (destroyed) return;
+            const c = map.getCenter();
+            const point = { lat: c.getLat(), lng: c.getLng() };
+            // 上报时立即作废旧坐标和查重结果。浏览模式只在地图停稳后请求附近记录。
+            cbRef.current.onCenterChange?.(point);
+            if (!cbRef.current.onViewportChange) return;
+            window.clearTimeout(centerTimer);
+            centerTimer = window.setTimeout(() => {
+              if (!destroyed) cbRef.current.onViewportChange?.(point);
             }, 250);
           });
         }
@@ -411,6 +424,7 @@ function MapViewInner({
 
     return () => {
       destroyed = true;
+      window.clearTimeout(centerTimer);
       clusterRef.current?.setGeometries?.([]);
       clusterRef.current?.setMap?.(null);
       clusterRef.current = null;

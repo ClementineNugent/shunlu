@@ -10,6 +10,8 @@
   "scripts": {
     "dev": "concurrently -n server,web -c green,cyan \"npm run dev -w server\" \"npm run dev -w web\"",
     "build": "npm run build -w web",
+    "test": "npm test -w server",
+    "check": "npm run typecheck -w server && npm test && npm run build",
     "start": "npm run start -w server"
   },
   "devDependencies": {

@@ -46,6 +46,8 @@ export function Chip({
 export function MapTopBar({
   cityTag,
   stats,
+  visibleCount,
+  matchCount,
   kw,
   view,
   category,
@@ -59,6 +61,8 @@ export function MapTopBar({
 }: {
   cityTag: string;
   stats: HomeStats | null;
+  visibleCount: number;
+  matchCount: number;
   kw: string;
   view: 'map' | 'list';
   category: string;
@@ -90,7 +94,11 @@ export function MapTopBar({
                   </button>
                 )}
               </div>
-              {stats && (
+              {visibleCount > 0 && matchCount > visibleCount ? (
+                <p className="mt-1 truncate text-[11px] leading-none text-slate-500">
+                  显示附近 {visibleCount} / {matchCount} 条
+                </p>
+              ) : stats && (
                 <p className="mt-1 truncate whitespace-nowrap text-[11px] leading-none text-slate-500">
                   {stats.issues} 处记录
                   {(stats.processing ?? 0) > 0 ? ` · ${stats.processing} 处理中` : ''} · {stats.fixed} 已整改
@@ -235,7 +243,7 @@ export function MapLegendAndLocate({
         {Object.entries(STATUS_TEXT).map(([k, t]) => (
           <span key={k} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
             <i className="inline-block h-2 w-2 rounded-full" style={{ background: STATUS_COLOR[k as Issue['status']] }} />
-            {t}
+            {k === 'pending' ? '待反映/受阻' : t}
           </span>
         ))}
       </div>

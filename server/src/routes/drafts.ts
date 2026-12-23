@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import fs from 'node:fs';
 import path from 'node:path';
-import { analyzeImage, CATEGORIES, generateReport, type Analysis } from '../ai.js';
+import { AI_MOCK, analyzeImage, CATEGORIES, generateReport, type Analysis } from '../ai.js';
 import { db } from '../db.js';
 import { mapBoxToImage, normalize, pixelate, saveImage, toAiCanvas, UPLOAD_DIR } from '../image.js';
 import { clientIp, GUEST_ANALYZE_HOURLY, now, rateLimit, readImage, uid } from '../lib/http.js';
@@ -63,6 +63,7 @@ draftRoutes.post('/api/analyze', async (c) => {
     return c.json({
       accept: true,
       draftId: id,
+      aiMock: AI_MOCK,
       isDemo: !!isDemo,
       photo: `/api/drafts/${id}/photo`,
       blurredCount: regions.length,

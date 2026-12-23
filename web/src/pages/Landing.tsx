@@ -12,7 +12,7 @@ import {
   WorkflowSection,
   type LandingStats,
 } from '../components/landing/LandingSections';
-import { api, type Issue } from '../lib/api';
+import { api, assetUrl, type Issue } from '../lib/api';
 
 const TASTE_SCRIPTS = ['/assets/system.js', '/assets/motion/motion.js', '/assets/layout/layout.js', '/assets/diagrams/mount.js'];
 
@@ -34,8 +34,8 @@ export default function Landing() {
     Promise.all([
       api<LandingStats>('/api/stats', { signal: ctrl.signal }).then(setStats).catch(() => {}),
       api<{ version: string; notes: string }>('/api/version', { signal: ctrl.signal }).then(setVer).catch(() => {}),
-      api<Issue[]>('/api/issues', { signal: ctrl.signal })
-        .then((list) => setIssues(list.slice(0, 5)))
+      api<Issue[]>('/api/issues?limit=5', { signal: ctrl.signal })
+        .then(setIssues)
         .catch(() => {}),
       import('qrcode')
         .then(({ default: QRCode }) =>
@@ -63,13 +63,13 @@ export default function Landing() {
 
   const heroRows = useMemo<HeroRow[]>(
     () =>
-      issues.length >= 3
+      issues.length > 0
         ? issues.slice(0, 5).map((item, idx) => ({
             id: item.id,
             title: item.title,
-            address: `${item.address} · ${item.category}`,
+            address: [item.address || item.city, item.category].filter(Boolean).join(' · '),
             status: item.status,
-            thumb: idx === 0 ? '/screenshots/thumb-barrier.webp' : '',
+            thumb: idx === 0 && item.photo ? assetUrl(item.photo) : '',
             color: ['#dce6f5', '#e8dfd0', '#dfe7dd', '#e5e7eb'][idx % 4],
           }))
         : FALLBACK_HERO_ROWS,
@@ -78,7 +78,7 @@ export default function Landing() {
 
   const proofLine = stats
     ? `线上已标记 ${stats.issues} 处路障，核实整改 ${stats.fixed} 处，累计 ${stats.confirmations} 次市民确认，覆盖 ${stats.cities} 座城市。`
-    : '线上已标记 12 处路障，核实整改 3 处，累计 20 次市民确认，覆盖 3 座城市。';
+    : '打开地图查看市民上报和最新处理进展。';
 
   const versionLabel = ver ? `v${ver.version}` : 'v1.3.0';
 
@@ -86,8 +86,8 @@ export default function Landing() {
     <>
       <LandingHeader appUrl={appUrl} />
       <main id="top">
-        <HeroSection appUrl={appUrl} proofLine={proofLine} stats={stats} heroRows={heroRows} />
-        <ProductFrameSection appUrl={appUrl} stats={stats} />
+        <HeroSection appUrl={appUrl} proofLine={proofLine} demo={issues.length === 0} heroRows={heroRows} />
+        <ProductFrameSection appUrl={appUrl} />
         <CapabilitiesSection appUrl={appUrl} />
         <WorkflowSection />
         <FaqSection />

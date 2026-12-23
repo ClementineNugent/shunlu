@@ -4,6 +4,7 @@ import CategoryIcon from '../CategoryIcon';
 const HINTS = ['盲道被占用', '缺少坡道或坡道损坏', '台阶没有扶手', '无障碍电梯故障', '无障碍停车位被占'];
 
 type Props = {
+  aiMock: boolean;
   address: string;
   hasPos: boolean;
   locError: string;
@@ -14,6 +15,7 @@ type Props = {
 };
 
 export default function CameraViewfinder({
+  aiMock,
   address,
   hasPos,
   locError,
@@ -30,7 +32,7 @@ export default function CameraViewfinder({
         <div className="relative z-10 flex justify-center">
           <span className="inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full bg-white/10 px-3 py-1 text-[11.5px] text-white/85 backdrop-blur-sm">
             <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-            免注册即拍 · 自动打码 · 50 米防重复
+            {aiMock ? '模拟识别 · 需手动打码' : '免注册即拍 · 自动打码'} · 50 米防重复
           </span>
         </div>
 
@@ -75,12 +77,13 @@ export default function CameraViewfinder({
               <span className="grid h-12 w-12 place-items-center rounded-2xl bg-white/10 ring-1 ring-white/10 backdrop-blur-sm">
                 <LocateFixed className={`h-5 w-5 ${hasPos && !locError ? 'text-sky-300' : 'text-white/60'}`} />
               </span>
-              <span className="text-[11px] text-white/75">{hasPos ? '已定位' : '定位中'}</span>
+              <span className="text-[11px] text-white/75">{hasPos ? '已定位' : locError ? '重新定位' : '定位中'}</span>
             </button>
           </div>
         </div>
       </div>
 
+      {locError && <p role="status" className="mt-3 text-center text-[13px] text-amber-800">{locError}</p>}
       <button
         type="button"
         onClick={onRunDemo}
@@ -92,7 +95,9 @@ export default function CameraViewfinder({
             <Sparkles className="h-4 w-4 shrink-0 text-brand" />
             <span className="truncate">没有现成照片？用示例图试玩 AI</span>
           </p>
-          <p className="mt-0.5 text-[12px] leading-snug text-slate-500">一键体验自动识别、打码与 12345 文本（仅预览不入图）</p>
+          <p className="mt-0.5 text-[12px] leading-snug text-slate-500">
+            {aiMock ? '体验模拟识别、手动打码与反映文本' : '体验自动识别、打码与反映文本'}（仅预览不入图）
+          </p>
         </div>
       </button>
 

@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AI_MOCK, CATEGORIES, summarizeCity } from '../ai.js';
@@ -129,6 +130,25 @@ reportRoutes.get('/api/leaderboard', (c) => {
   return c.json({ users, cities });
 });
 
+// 同一份统计的并发请求共用生成任务。数据变化后即使旧请求较晚完成，也只会写入旧键。
+const pendingSummaries = new Map<string, Promise<string>>();
+
+async function reportSummary(city: string, district: string, scope: string, stats: object) {
+  const mode = AI_MOCK ? 'mock' : process.env.QWEN_TEXT_MODEL || 'qwen-plus';
+  const key = crypto.createHash('sha256').update(JSON.stringify([city, district, mode, stats])).digest('hex');
+  const cached = db.prepare('SELECT summary FROM report_cache WHERE key = ? AND created_at >= ?')
+    .get(key, now() - 86400_000) as { summary: string } | undefined;
+  if (cached) return cached.summary;
+  const pending = pendingSummaries.get(key);
+  if (pending) return pending;
+  const task = summarizeCity(scope, stats).then(summary => {
+    db.prepare('INSERT OR REPLACE INTO report_cache (key, summary, created_at) VALUES (?, ?, ?)').run(key, summary, now());
+    return summary;
+  }).finally(() => pendingSummaries.delete(key));
+  pendingSummaries.set(key, task);
+  return task;
+}
+
 reportRoutes.get('/api/report', async (c) => {
   const city = c.req.query('city') || '';
   const district = c.req.query('district') || '';
@@ -139,37 +159,33 @@ reportRoutes.get('/api/report', async (c) => {
   const w = where.join(' AND ');
   const total = db
     .prepare(
-      `SELECT COUNT(*) AS n, SUM(status='fixed') AS fixed, SUM(status='processing') AS processing,
-              SUM(status='reported') AS reported, SUM(severity=3) AS severe, COUNT(DISTINCT user_id) AS users
+      `SELECT COUNT(*) AS n, COALESCE(SUM(status='fixed'), 0) AS fixed, COALESCE(SUM(status='processing'), 0) AS processing,
+              COALESCE(SUM(status='reported'), 0) AS reported, COALESCE(SUM(severity=3), 0) AS severe, COUNT(DISTINCT user_id) AS users
        FROM issues WHERE ${w}`,
     )
     .get(...params) as Record<string, number>;
-  const byCategory = db.prepare(`SELECT category, COUNT(*) AS n FROM issues WHERE ${w} GROUP BY category ORDER BY n DESC`).all(...params);
+  const byCategory = db.prepare(`SELECT category, COUNT(*) AS n FROM issues WHERE ${w} GROUP BY category ORDER BY n DESC, category`).all(...params);
   const byDistrict = db
-    .prepare(`SELECT district, COUNT(*) AS n, SUM(status='fixed') AS fixed FROM issues WHERE ${w} AND district <> '' GROUP BY district ORDER BY n DESC LIMIT 20`)
+    .prepare(`SELECT city, district, COUNT(*) AS n, SUM(status='fixed') AS fixed
+              FROM issues WHERE ${w} AND district <> '' GROUP BY city, district ORDER BY n DESC, city, district LIMIT 20`)
     .all(...params);
+  // 统计范围可以只包括一个区，但切换栏始终列出该市所有有记录的区县。
+  const districtOptions = city ? db.prepare(
+    `SELECT district, COUNT(*) AS n FROM issues WHERE hidden = 0 AND city = ? AND district <> ''
+     GROUP BY district ORDER BY n DESC, district`,
+  ).all(city) : [];
   const wi = where.map((x) => `i.${x}`).join(' AND ');
   const top = (
-    db.prepare(`${ISSUE_SELECT} WHERE ${wi} ORDER BY confirm_count DESC, i.severity DESC LIMIT 5`).all(...params) as IssueRow[]
+    db.prepare(`${ISSUE_SELECT} WHERE ${wi} ORDER BY confirm_count DESC, i.severity DESC, i.id LIMIT 5`).all(...params) as IssueRow[]
   ).map(publicIssue);
-  const scope = [city || '全国', district].filter(Boolean).join('');
+  const scope = city ? city + district : district ? `全国同名区县（${district}）` : '全国';
 
   let summary = '';
   if (total.n > 0) {
-    const key = `${scope}:${total.n}:${total.fixed}:${total.processing || 0}`;
-    const cached = db.prepare('SELECT summary, created_at FROM report_cache WHERE key = ?').get(key) as
-      | { summary: string; created_at: number }
-      | undefined;
-    if (cached) summary = cached.summary;
-    else {
-      summary = await summarizeCity(scope, {
-        total,
-        byCategory,
-        byDistrict,
-        top: top.map((t) => ({ title: t.title, address: t.address, confirm: t.confirmCount, severity: t.severity })),
-      });
-      db.prepare('INSERT OR REPLACE INTO report_cache (key, summary, created_at) VALUES (?, ?, ?)').run(key, summary, now());
-    }
+    summary = await reportSummary(city, district, scope, {
+      total, byCategory, byDistrict,
+      top: top.map(t => ({ title: t.title, address: t.address, confirm: t.confirmCount, severity: t.severity })),
+    });
   }
-  return c.json({ scope, total, byCategory, byDistrict, top, summary, generatedAt: now() });
+  return c.json({ scope, total, byCategory, byDistrict, districtOptions, top, summary, generatedAt: now() });
 });

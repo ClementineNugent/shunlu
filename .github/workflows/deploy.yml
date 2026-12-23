@@ -6,6 +6,7 @@ on:
     paths:
       - 'server/**'
       - 'web/**'
+      - 'shared/**'
       - 'package.json'
       - 'package-lock.json'
       - 'version.json'
@@ -31,6 +32,19 @@ jobs:
         run: |
           ssh -o StrictHostKeyChecking=no root@"${{ secrets.DEPLOY_HOST }}" 'bash -se' <<'EOF'
           cd /opt/shunlu
+          # 备份失败时由 bash -e 中止部署，保留原代码、依赖和构建产物。
+          if [ -f server/data/shunlu.db ]; then
+            mkdir -p backups
+            node -e '
+              const Database = require("./node_modules/better-sqlite3");
+              const db = new Database("server/data/shunlu.db", { readonly: true });
+              const ts = new Date().toISOString().replace(/[:.]/g, "-");
+              db.backup(`backups/shunlu-${ts}.db`)
+                .catch((err) => { console.error("SQLite backup failed", err); process.exitCode = 1; })
+                .finally(() => db.close());
+            '
+            ls -1t backups/shunlu-*.db 2>/dev/null | tail -n +15 | xargs -r rm -f
+          fi
           cp -f web/dist/shunlu.apk /tmp/shunlu.apk 2>/dev/null || true
           OLD_LOCK=$(sha256sum package-lock.json | awk '{print $1}')
           git fetch origin main
@@ -41,16 +55,6 @@ jobs:
           fi
           npm run build
           mv -f /tmp/shunlu.apk web/dist/shunlu.apk 2>/dev/null || true
-          if [ -f server/data/shunlu.db ]; then
-            mkdir -p /opt/shunlu/backups
-            node -e '
-              const Database = require("./node_modules/better-sqlite3");
-              const db = new Database("server/data/shunlu.db", { readonly: true });
-              const ts = new Date().toISOString().replace(/[:.]/g, "-");
-              db.backup(`/opt/shunlu/backups/shunlu-${ts}.db`).then(() => db.close());
-            ' || true
-            ls -1t /opt/shunlu/backups/shunlu-*.db 2>/dev/null | tail -n +15 | xargs -r rm -f
-          fi
           systemctl restart shunlu
           OK=0
           for i in $(seq 1 15); do

@@ -1,6 +1,8 @@
 import { AlertCircle, Loader2, MapPin, ShieldCheck, Sparkles, ThumbsUp } from 'lucide-react';
-import { lazy, Suspense, type RefObject } from 'react';
-import { SEVERITY_TEXT, type NearbyIssue } from '../../lib/api';
+import { lazy, Suspense, useState, type RefObject } from 'react';
+import { SEVERITY_TEXT, type NearbyIssue, type PlaceItem } from '../../lib/api';
+import { usePlaceSearch } from '../../lib/usePlaceSearch';
+import { DEFAULT_CENTER } from '../../lib/geo';
 import MapView from '../MapView';
 import type { MosaicHandle } from '../MosaicEditor';
 
@@ -22,9 +24,9 @@ type Props = {
   categories: string[];
   tmapKey?: string;
   pos: { lat: number; lng: number } | null;
-  livePos: { lat: number; lng: number } | null;
-  posSource: 'live' | 'exif' | 'album_no_exif';
-  onPosChange: (p: { lat: number; lng: number }) => void;
+  aiMock: boolean;
+  posSource: 'live' | 'exif' | 'album_no_exif' | 'manual';
+  onPosChange: (p: Pick<PlaceItem, 'lat' | 'lng'> & Partial<PlaceItem>) => void;
   onUseLivePos: () => void;
   geo: { address: string; city: string; district: string };
   locError: string;
@@ -32,6 +34,8 @@ type Props = {
   submitting: boolean;
   mosaicRef: RefObject<MosaicHandle | null>;
   nearbyIssues: NearbyIssue[];
+  checkingNearby: boolean;
+  nearbyFailed: boolean;
   onOpenDuplicateModal: () => void;
   onSubmit: () => void;
 };
@@ -43,7 +47,7 @@ export default function IssueConfirmForm({
   categories,
   tmapKey,
   pos,
-  livePos,
+  aiMock,
   posSource,
   onPosChange,
   onUseLivePos,
@@ -53,16 +57,21 @@ export default function IssueConfirmForm({
   submitting,
   mosaicRef,
   nearbyIssues,
+  checkingNearby,
+  nearbyFailed,
   onOpenDuplicateModal,
   onSubmit,
 }: Props) {
+  const [keyword, setKeyword] = useState('');
+  const { items, loading, error } = usePlaceSearch(keyword);
+  const mapCenter = pos ?? DEFAULT_CENTER;
   return (
     <div className="page-enter space-y-3.5 p-4">
       {draft.isDemo && (
         <div className="flex items-start gap-2 rounded-2xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-[12px] leading-relaxed text-sky-800">
           <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
           <p>
-            <b>示例图试玩模式：</b>当前已由 AI 真实完成识别与人脸/车牌自动打码，继续点击下方按钮可预览生成的 12345 反映文本，<b>不会写入公共地图</b>。
+            <b>示例图试玩</b>　可预览反映文本，<b>不会写入公共地图</b>。
           </p>
         </div>
       )}
@@ -86,9 +95,9 @@ export default function IssueConfirmForm({
       )}
 
       <section className="rounded-2xl border border-slate-200/70 bg-white p-3.5 shadow-xs">
-        <div className="mb-2.5 flex items-center gap-1.5 text-[13px] font-medium text-emerald-700">
+        <div className={`mb-2.5 flex items-center gap-1.5 text-[13px] font-medium ${aiMock ? 'text-amber-800' : 'text-emerald-700'}`}>
           <ShieldCheck className="h-4 w-4 shrink-0" />
-          {draft.blurredCount > 0 ? `已自动为 ${draft.blurredCount} 处人脸或车牌打码` : '已核验画面，未检测到清晰人脸或车牌'}
+          {aiMock ? '模拟识别未执行自动打码，请手动遮挡人脸和车牌' : draft.blurredCount > 0 ? `已自动为 ${draft.blurredCount} 处人脸或车牌打码，请复核` : '未检测到清晰人脸或车牌，请检查是否需要手动打码'}
         </div>
         <Suspense fallback={<div className="grid h-56 place-items-center rounded-xl bg-slate-100 text-[13px] text-slate-400">加载打码预览…</div>}>
           <MosaicEditor ref={mosaicRef} src={draft.photo} />
@@ -159,37 +168,71 @@ export default function IssueConfirmForm({
         </p>
       </section>
 
-      <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xs">
+      {!draft.isDemo && <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xs">
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <h2 className="text-[15px] font-semibold text-slate-900">确认位置</h2>
-          {posSource === 'exif' && (
-            <div className="flex items-center gap-2">
-              <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">已读取照片拍摄位置</span>
-              {livePos && (
-                <button type="button" onClick={onUseLivePos} className="text-[12px] font-medium text-brand underline">
-                  改用当前位置
-                </button>
-              )}
-            </div>
+          {posSource === 'exif' && <span className="text-[12px] text-emerald-700">已读取照片位置</span>}
+          {(!pos || posSource === 'exif' || posSource === 'manual') && (
+            <button type="button" disabled={submitting} onClick={() => { setKeyword(''); onUseLivePos(); }} className="text-[13px] font-medium text-brand underline">
+              {pos ? '改用当前位置' : '重新定位'}
+            </button>
           )}
         </div>
-        {posSource === 'album_no_exif' && !draft.isDemo && (
+        {posSource === 'album_no_exif' && (
           <p className="mb-2.5 rounded-xl bg-amber-50 px-3 py-2 text-[12px] text-amber-800">
-            相册照片不含位置信息，已先定位到当前位置，请核对或拖动下方地图对齐实际路障点。
+            相册照片没有位置信息，请核对路障实际所在位置。
           </p>
         )}
-        {tmapKey && pos ? (
+        <input
+          value={keyword}
+          disabled={submitting}
+          onChange={e => setKeyword(e.target.value)}
+          placeholder="输入城市、路名或附近地标，点选地点"
+          aria-label="搜索路障位置"
+          className="mb-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-[14px] outline-none focus:border-brand"
+        />
+        {loading && <p role="status" className="text-sm text-slate-500">正在搜索地点…</p>}
+        {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+        {keyword.trim() && !loading && !error && !items.length && (
+          <p role="status" className="text-sm text-slate-500">没有找到地点，试试加上城市名。</p>
+        )}
+        {items.map((item, index) => (
+          <button
+            type="button"
+            key={index}
+            className="mb-2 block w-full rounded-lg bg-slate-50 px-3 py-2 text-left text-sm text-slate-900"
+            onClick={() => { onPosChange(item); setKeyword(''); }}
+          >
+            {item.title}
+            <span className="block text-xs text-slate-500">{item.address || item.city + item.district}</span>
+          </button>
+        ))}
+        {tmapKey && (
           <>
-            <MapView className="h-52 overflow-hidden rounded-xl" tmapKey={tmapKey} center={pos} zoom={17} onCenterChange={onPosChange} />
-            <p className="mt-2 text-[12px] text-slate-500">拖动地图微调图钉位置（系统会自动检测 50 米内是否已有人标过）</p>
+            <MapView
+              className="h-52 overflow-hidden rounded-xl"
+              tmapKey={tmapKey}
+              center={mapCenter}
+              zoom={pos ? 17 : 10}
+              onCenterChange={point => {
+                if (submitting) return;
+                if (Math.abs(point.lat - mapCenter.lat) > 1e-6 || Math.abs(point.lng - mapCenter.lng) > 1e-6) {
+                  onPosChange(point);
+                }
+              }}
+            />
+            <p className="mt-2 text-[12px] text-slate-500">
+              {pos ? '拖动地图微调图钉位置，系统会检查 50 米内的记录。' : '当前仅展示默认地图，请搜索地点或拖动地图选定实际位置。'}
+            </p>
           </>
-        ) : null}
+        )}
         <p className="mt-2 flex items-start gap-1.5 text-[14px] text-slate-700">
           <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
-          <span>{geo.address || (pos ? `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}` : '定位中…')}</span>
+          <span>{geo.address || (pos ? `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}` : '请定位或搜索并点选路障位置')}</span>
         </p>
-        {locError && <p className="mt-1 text-[12px] text-amber-600">{locError}</p>}
-      </section>
+        {locError && !pos && <p role="status" className="mt-1 text-[12px] text-amber-800">暂时无法定位，可以用上方搜索框选点。</p>}
+        {nearbyFailed && <p role="status" className="mt-1 text-[12px] text-amber-800">附近查重暂时不可用，请留意重复上报。</p>}
+      </section>}
 
       <div className="safe-bottom fixed inset-x-0 bottom-0 z-20 mx-auto max-w-md border-t border-slate-200/80 bg-white/95 px-3.5 pt-3 backdrop-blur-md [--sb-pad:0.875rem]">
         {!draft.isDemo && isGuest && (
@@ -197,7 +240,7 @@ export default function IssueConfirmForm({
         )}
         <button
           onClick={onSubmit}
-          disabled={submitting || (!draft.isDemo && !pos)}
+          disabled={submitting || checkingNearby || (!draft.isDemo && (!pos || !!keyword.trim()))}
           className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-3.5 text-[16px] font-semibold text-white shadow-sm shadow-brand/25 transition active:scale-[0.98] active:bg-brand-dark disabled:opacity-60"
         >
           {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -207,7 +250,7 @@ export default function IssueConfirmForm({
               : '正在提交…'
             : draft.isDemo
               ? `生成 ${form.channel} 反映文本预览`
-              : '提交，标到地图上'}
+              : checkingNearby ? '正在检查附近记录…' : '提交，标到地图上'}
         </button>
       </div>
     </div>
