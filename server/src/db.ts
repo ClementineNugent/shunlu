@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { hashToken } from './auth.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -257,6 +258,25 @@ db.exec(`
     AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = users.id);
   DELETE FROM sessions WHERE user_id = 'system_admin' OR token = '__system_admin__';
 `);
+
+/**
+ * 将历史明文会话令牌就地迁移为 SHA-256 哈希（幂等：64 位十六进制视为已哈希跳过）。
+ * 客户端持有的仍是原令牌，服务端查哈希比对，迁移不踢任何已登录用户/管理员下线。
+ */
+export function hashStoredSessionTokens(): void {
+  const migrate = db.transaction(() => {
+    for (const table of ['sessions', 'admin_sessions'] as const) {
+      const rows = db.prepare(`SELECT token FROM ${table}`).all() as { token: string }[];
+      const update = db.prepare(`UPDATE ${table} SET token = ? WHERE token = ?`);
+      for (const { token } of rows) {
+        if (/^[0-9a-f]{64}$/.test(token)) continue;
+        update.run(hashToken(token), token);
+      }
+    }
+  });
+  migrate();
+}
+hashStoredSessionTokens();
 
 // 预置系统管理员实体（用于密码登录的管理后台写入处理时间线，避免外键失败或与普通用户昵称冲突）
 {

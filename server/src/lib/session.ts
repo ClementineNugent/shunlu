@@ -1,5 +1,5 @@
 import type { Context } from 'hono';
-import { newToken } from '../auth.js';
+import { hashToken, newToken } from '../auth.js';
 import { db, type User } from '../db.js';
 import { now } from './http.js';
 
@@ -19,7 +19,7 @@ const insertAdminSessionStmt = db.prepare('INSERT INTO admin_sessions (token, cr
 export function getUser(c: Context): User | null {
   const token = c.req.header('x-user-token');
   if (!token) return null;
-  const row = findSessionUserStmt.get(token, now()) as User | undefined;
+  const row = findSessionUserStmt.get(hashToken(token), now()) as User | undefined;
   return row || null;
 }
 
@@ -28,19 +28,19 @@ export function isAdmin(c: Context): boolean {
   if (user?.role === 'admin') return true;
   const token = c.req.header('x-admin-token');
   if (!token) return false;
-  return !!findAdminSessionStmt.get(token, now());
+  return !!findAdminSessionStmt.get(hashToken(token), now());
 }
 
 export function createSession(userId: string): string {
   const token = newToken();
   const t = now();
-  insertSessionStmt.run(token, userId, t, t + SESSION_TTL);
+  insertSessionStmt.run(hashToken(token), userId, t, t + SESSION_TTL);
   return token;
 }
 
 export function createAdminSession(): string {
   const token = newToken();
   const t = now();
-  insertAdminSessionStmt.run(token, t, t + ADMIN_TTL);
+  insertAdminSessionStmt.run(hashToken(token), t, t + ADMIN_TTL);
   return token;
 }

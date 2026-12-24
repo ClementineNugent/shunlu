@@ -22,6 +22,14 @@ export function newToken(): string {
   return crypto.randomBytes(32).toString('base64url');
 }
 
+/**
+ * 会话令牌落库前先做 SHA-256：数据库文件/备份一旦泄漏，攻击者拿到的只是哈希，
+ * 无法直接冒充任意用户或管理员会话（令牌本身 256 位随机，无需加盐慢哈希）。
+ */
+export function hashToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
 export function safeEqual(a: string, b: string): boolean {
   const ba = Buffer.from(a);
   const bb = Buffer.from(b);
