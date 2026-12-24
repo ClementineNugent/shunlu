@@ -39,6 +39,12 @@ const PROFILE_KEY = 'shunlu.profile';
 const GEO_KEY = 'shunlu.geo';
 const GUEST_KEY = 'shunlu.isGuest';
 
+// 管理员令牌由 api() 自动附带在每个请求上。用户登出或会话失效时必须一并清除，
+// 否则共用设备上下一位使用者会静默继承管理员权限（Admin 页也会直接以已登录状态打开）。
+function clearAdminToken() {
+  sessionStorage.removeItem('shunlu.admin');
+}
+
 // 独立 Toast 订阅器：弹出/隐藏轻提示不再触发整个 AppProvider 子树重渲染
 type ToastListener = (msg: string) => void;
 const toastListeners = new Set<ToastListener>();
@@ -171,6 +177,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         .catch((e: Error) => {
           if (e.message === '未登录' || e.message.includes('401')) {
             setToken('');
+            clearAdminToken();
             localStorage.removeItem('shunlu.nickname');
             localStorage.removeItem(GUEST_KEY);
             setIsGuest(false);
@@ -266,6 +273,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setToken('');
+    clearAdminToken();
     localStorage.removeItem('shunlu.nickname');
     localStorage.removeItem(GUEST_KEY);
     setNicknameState('');
