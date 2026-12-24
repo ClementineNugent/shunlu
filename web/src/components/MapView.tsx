@@ -525,15 +525,19 @@ function MapViewInner({
       {error && (
         <div
           role="alert"
-          className="absolute inset-0 z-10 flex items-center justify-center bg-surface/96 px-6 py-24 text-center"
+          className={`absolute inset-0 z-10 flex overflow-y-auto bg-surface/96 text-center ${
+            onFallbackToList ? 'px-5 pb-20 pt-36' : 'p-3'
+          }`}
         >
-          <div className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <div className="mx-auto grid h-11 w-11 place-items-center rounded-xl bg-brand-soft text-brand">
-              <MapPinOff className="h-5 w-5" />
-            </div>
-            <p className="mt-3 text-[15px] font-bold text-ink">{error.title}</p>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-slate-600">{error.detail}</p>
-            <div className="mt-4 flex flex-col gap-2">
+          <div className={`m-auto w-full max-w-xs rounded-2xl border border-slate-200 bg-white shadow-xs ${onFallbackToList ? 'p-5' : 'p-3.5'}`}>
+            {onFallbackToList && (
+              <div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-xl bg-brand-soft text-brand">
+                <MapPinOff className="h-5 w-5" />
+              </div>
+            )}
+            <p className={`font-bold text-ink ${onFallbackToList ? 'text-[15px]' : 'text-[14px]'}`}>{error.title}</p>
+            <p className={`mt-1 leading-relaxed text-slate-600 ${onFallbackToList ? 'text-[13px]' : 'text-[12px]'}`}>{error.detail}</p>
+            <div className={`flex flex-col gap-2 ${onFallbackToList ? 'mt-4' : 'mt-2.5'}`}>
               {onFallbackToList && (
                 <button
                   type="button"
@@ -547,7 +551,7 @@ function MapViewInner({
               <button
                 type="button"
                 onClick={() => setRetrySeq((n) => n + 1)}
-                className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100"
+                className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100"
               >
                 <RotateCcw className="h-4 w-4" />
                 重试加载地图

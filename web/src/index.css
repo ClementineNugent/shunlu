@@ -231,26 +231,6 @@ html:not([data-type="software"]) [tabindex]:focus-visible {
   animation: splashReveal 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .page-enter,
-  .capture-enter,
-  .panel-drop,
-  .sheet-up,
-  .scan-beam,
-  .splash-logo,
-  .splash-path,
-  .splash-dot,
-  .splash-text {
-    animation: none !important;
-  }
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
-  }
-}
-
 /* Respect the OS "reduce motion" preference: collapse non-essential
    animation/transition to near-instant (keeps both/backwards end states,
    e.g. splash text opacity 1, instead of stranding elements at from{}). */

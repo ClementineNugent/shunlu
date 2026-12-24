@@ -1,7 +1,7 @@
 import { AlertCircle, CheckCircle2, ChevronRight, Footprints, Info, List, Loader2, LocateFixed, Map as MapIcon, MapPin, Route, Search, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { assetUrl, shouldShowPassPill, STATUS_COLOR, STATUS_TEXT, type Issue } from '../../lib/api';
+import { assetUrl, shouldShowPassPill, STATUS_COLOR, type Issue } from '../../lib/api';
 import { useModalDismiss } from '../../lib/useModalDismiss';
 import CategoryIcon from '../CategoryIcon';
 import { AiVerifiedBadge, PassabilityPill, StatusBadge } from '../IssueCard';
@@ -217,7 +217,7 @@ export function MapLegendAndLocate({
   const [legendOpen, setLegendOpen] = useState(false);
 
   return (
-    <div className="pointer-events-none absolute inset-x-3.5 bottom-4 z-10 flex flex-col items-start gap-2">
+    <div className="pointer-events-none absolute inset-x-3.5 bottom-8 z-10 flex flex-col items-start gap-2">
       {legendOpen && (
         <div
           className="panel-drop pointer-events-auto rounded-2xl border border-slate-200 bg-white/98 px-3.5 py-2.5 shadow-sm"
@@ -297,7 +297,7 @@ export function ClusterSheet({ items, onClose }: { items: Issue[]; onClose: () =
       role="dialog"
       aria-modal="true"
       aria-label={`此处共有 ${items.length} 处路障记录`}
-      className="sheet-up absolute inset-x-3.5 bottom-4 z-20 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lg outline-none"
+      className="sheet-up absolute inset-x-3.5 bottom-8 z-20 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lg outline-none"
     >
       <div className="flex items-center justify-between border-b border-slate-100 pl-4 pr-1.5 py-1.5">
         <span className="text-[14px] font-bold tabular-nums text-ink">此处共有 {items.length} 处路障记录</span>
@@ -359,7 +359,7 @@ export function IssuePreviewCard({
   }
 
   return (
-    <div className="sheet-up absolute inset-x-3.5 bottom-4 z-20 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-lg">
+    <div className="sheet-up absolute inset-x-3.5 bottom-8 z-20 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-lg">
       <button
         type="button"
         onClick={onClose}
@@ -426,6 +426,3 @@ export function IssuePreviewCard({
     </div>
   );
 }
-
-// 保持 STATUS_TEXT 的导入被类型检查和导出语义一致引用
-export const _MAP_STATUS_LABELS = STATUS_TEXT;

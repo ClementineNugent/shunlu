@@ -286,6 +286,7 @@ export default function Capture() {
   const leavePage = () => ((window.history.state?.idx ?? 0) > 0 ? nav(-1) : nav(appHomePath()));
 
   function handleHeaderBack() {
+    if (step === 'submitting') return;
     if (step === 'confirm') {
       setDiscardAction('leave');
       return;
@@ -302,8 +303,12 @@ export default function Capture() {
     revokeBlobUrl(preview);
     revokeBlobUrl(draft?.photo);
     revokeBlobUrl(demoPhoto);
+    setPreview('');
     setDraft(null);
     setForm(null);
+    setNearby(null);
+    setDupModalOpen(false);
+    setDupDismissed(false);
     setDemoReport(null);
     setDemoPhoto('');
     if (action === 'retake') {
@@ -434,6 +439,13 @@ export default function Capture() {
                   从相册重选
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => setStep('pick')}
+                className="mt-2.5 flex min-h-10 w-full items-center justify-center rounded-xl text-[13px] font-medium text-slate-600 hover:bg-slate-50"
+              >
+                返回拍摄页（刷新定位或示例图试玩）
+              </button>
             </div>
           )}
         </div>

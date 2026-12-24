@@ -18,17 +18,25 @@ type RouteSession = {
   origin: RoutePoint;
   destination: RoutePoint;
   raw: RouteCheckResult;
+  savedAt?: number;
 };
 
 const ROUTE_SESSION_KEY = 'shunlu.routeSession';
 const ROUTE_PROFILE_KEY = 'shunlu.routeProfile';
+const ROUTE_SESSION_TTL_MS = 30 * 60 * 1000;
 
 function loadSavedRouteSession(): RouteSession | null {
   try {
     const raw = sessionStorage.getItem(ROUTE_SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as RouteSession;
-    return parsed?.id && parsed?.origin && parsed?.destination && parsed?.raw ? parsed : null;
+    const valid = !!(parsed?.id && parsed?.origin && parsed?.destination && parsed?.raw);
+    const fresh = typeof parsed?.savedAt === 'number' && Date.now() - parsed.savedAt <= ROUTE_SESSION_TTL_MS;
+    if (!valid || !fresh) {
+      sessionStorage.removeItem(ROUTE_SESSION_KEY);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -150,6 +158,28 @@ export default function Home() {
     }
   }, [routeSession]);
 
+  // 从 sessionStorage 恢复路线后，后台静默重查最新沿途路况（避免从详情页更新状态返回后显示旧快照）
+  useEffect(() => {
+    const restored = routeSessionRef.current;
+    if (!restored) return;
+    const ctrl = new AbortController();
+    api<RouteCheckResult>('/api/route/check', {
+      method: 'POST',
+      signal: ctrl.signal,
+      json: {
+        from: { lat: restored.origin.lat, lng: restored.origin.lng },
+        to: { lat: restored.destination.lat, lng: restored.destination.lng },
+        profile: profileRef.current,
+      },
+    })
+      .then((res) => {
+        if (ctrl.signal.aborted) return;
+        setRouteSession((prev) => (prev && prev.id === restored.id ? { ...prev, raw: res, savedAt: Date.now() } : prev));
+      })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, []);
+
   const checkRoute = useCallback(
     async (origin: RoutePoint, destination: RoutePoint, nextProfile: MobilityProfile) => {
       routeCtrlRef.current?.abort();
@@ -173,6 +203,7 @@ export default function Home() {
           origin,
           destination,
           raw: res,
+          savedAt: Date.now(),
         });
         setSearchMode(null);
         setQuickConfirmOpen(false);
@@ -231,6 +262,7 @@ export default function Home() {
             prev
               ? {
                   ...prev,
+                  savedAt: Date.now(),
                   raw: {
                     ...prev.raw,
                     obstacles: prev.raw.obstacles.map((obs) =>

@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useId, useRef } from 'react';
 import { useModalDismiss } from '../lib/useModalDismiss';
 
 export type ConfirmDialogProps = {
@@ -26,7 +26,11 @@ export default function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const ref = useRef<HTMLDivElement>(null);
-  useModalDismiss(open, onCancel, { containerRef: ref });
+  const titleId = useId();
+  const descId = useId();
+  useModalDismiss(open, () => {
+    if (!busy) onCancel();
+  }, { containerRef: ref });
 
   if (!open) return null;
 
@@ -36,8 +40,8 @@ export default function ConfirmDialog({
       tabIndex={-1}
       role="alertdialog"
       aria-modal="true"
-      aria-labelledby="confirm-dialog-title"
-      aria-describedby={description ? 'confirm-dialog-desc' : undefined}
+      aria-labelledby={titleId}
+      aria-describedby={description ? descId : undefined}
       onClick={busy ? undefined : onCancel}
       className="fixed inset-0 z-[1050] flex items-center justify-center bg-slate-950/45 px-5 outline-none"
     >
@@ -45,11 +49,11 @@ export default function ConfirmDialog({
         onClick={(e) => e.stopPropagation()}
         className="sheet-up w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-xl"
       >
-        <h2 id="confirm-dialog-title" className="text-[16px] font-bold text-ink">
+        <h2 id={titleId} className="text-[16px] font-bold text-ink">
           {title}
         </h2>
         {description && (
-          <p id="confirm-dialog-desc" className="mt-2 text-[14px] leading-relaxed text-slate-600">
+          <p id={descId} className="mt-2 text-[14px] leading-relaxed text-slate-600">
             {description}
           </p>
         )}

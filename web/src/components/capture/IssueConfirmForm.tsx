@@ -3,6 +3,7 @@ import { lazy, Suspense, useState, type RefObject } from 'react';
 import { SEVERITY_TEXT, type NearbyIssue, type PlaceItem } from '../../lib/api';
 import { DEFAULT_CENTER } from '../../lib/geo';
 import { usePlaceSearch } from '../../lib/usePlaceSearch';
+import ConfirmDialog from '../ConfirmDialog';
 import MapView from '../MapView';
 import type { MosaicHandle } from '../MosaicEditor';
 
@@ -63,12 +64,21 @@ export default function IssueConfirmForm({
   onSubmit,
 }: Props) {
   const [keyword, setKeyword] = useState('');
+  const [confirmUnpickedOpen, setConfirmUnpickedOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   // 已有精确定位时默认折叠可拖拽地图，防止单手下滑去点提交时误拖偏移图钉
   const [mapOpen, setMapOpen] = useState(() => !pos || posSource === 'album_no_exif');
   const { items, loading, error } = usePlaceSearch(keyword);
   const mapCenter = pos ?? DEFAULT_CENTER;
   const showMap = mapOpen || !pos;
+
+  function handleSubmitClick() {
+    if (!draft.isDemo && pos && keyword.trim()) {
+      setConfirmUnpickedOpen(true);
+      return;
+    }
+    onSubmit();
+  }
 
   return (
     <div className="page-enter space-y-3.5 p-4">
@@ -330,7 +340,7 @@ export default function IssueConfirmForm({
         )}
         <button
           type="button"
-          onClick={onSubmit}
+          onClick={handleSubmitClick}
           disabled={submitting || checkingNearby || (!draft.isDemo && !pos)}
           className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-brand text-[15.5px] font-semibold text-white transition active:scale-[0.98] active:bg-brand-dark disabled:opacity-55"
         >
@@ -348,6 +358,22 @@ export default function IssueConfirmForm({
                   : '提交，标到地图上'}
         </button>
       </div>
+
+      <ConfirmDialog
+        open={confirmUnpickedOpen}
+        title="尚未点选搜索地点，按当前位置提交？"
+        description={`你输入了「${keyword.trim()}」但未点选候选地点。继续提交将使用已定位位置：${
+          geo.address || (pos ? `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}` : '')
+        }`}
+        confirmLabel="按当前位置提交"
+        cancelLabel="回去选点"
+        onConfirm={() => {
+          setConfirmUnpickedOpen(false);
+          setKeyword('');
+          onSubmit();
+        }}
+        onCancel={() => setConfirmUnpickedOpen(false)}
+      />
     </div>
   );
 }

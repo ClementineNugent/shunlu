@@ -39,7 +39,7 @@ export default function App() {
     loc.pathname.startsWith('/download') ||
     (!appHost && (loc.pathname === '/' || loc.pathname === '/index.html'));
   const isFullPage = isAdmin || isSite;
-  const showNav = !isFullPage && !loc.pathname.startsWith('/capture') && !loc.pathname.startsWith('/issue');
+  const showNav = !isFullPage && !loc.pathname.startsWith('/capture') && !loc.pathname.startsWith('/issue') && !loc.pathname.startsWith('/rank');
 
   const ref = useRef({ path: loc.pathname, nav, toast, lastBack: 0 });
   ref.current.path = loc.pathname;

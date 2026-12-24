@@ -72,7 +72,7 @@ export default function RouteCheckSheet({
       className={
         inline
           ? 'overflow-hidden rounded-2xl border border-slate-200 bg-white'
-          : 'sheet-up absolute inset-x-3.5 bottom-4 z-20 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl'
+          : 'sheet-up absolute inset-x-3.5 bottom-8 z-20 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl'
       }
       aria-label="沿途无障碍路况总结"
     >
