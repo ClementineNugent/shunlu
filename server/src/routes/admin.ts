@@ -1,5 +1,5 @@
 import { Hono, type Context } from 'hono';
-import { hashPassword, newToken, safeEqual } from '../auth.js';
+import { hashPassword, hashToken, newToken, safeEqual } from '../auth.js';
 import { db, type IssueRow, type IssueStatus } from '../db.js';
 import { clientIp, now, rateLimit, readImage, uid } from '../lib/http.js';
 import { ISSUE_SELECT, publicIssue } from '../lib/issues.js';
@@ -228,7 +228,7 @@ adminRoutes.post('/api/admin/login', async (c) => {
 
 adminRoutes.post('/api/admin/logout', (c) => {
   const token = c.req.header('x-admin-token');
-  if (token) db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(token);
+  if (token) db.prepare('DELETE FROM admin_sessions WHERE token = ?').run(hashToken(token));
   return c.json({ ok: true });
 });
 

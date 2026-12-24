@@ -1,5 +1,5 @@
 import { Hono, type Context } from 'hono';
-import { hashPassword, newToken, verifyPassword } from '../auth.js';
+import { hashPassword, hashToken, newToken, verifyPassword } from '../auth.js';
 import { db, HANDLED_UPDATE_TYPES_SQL, POINTS_SQL, type IssueRow, type User } from '../db.js';
 import {
   clientIp,
@@ -152,7 +152,7 @@ authRoutes.post('/api/auth/upgrade', async (c) => {
 
 authRoutes.post('/api/auth/logout', (c) => {
   const token = c.req.header('x-user-token');
-  if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+  if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(hashToken(token));
   return c.json({ ok: true });
 });
 
@@ -281,7 +281,7 @@ authRoutes.post('/api/me/password', async (c) => {
   const updatePwd = db.transaction(() => {
     db.prepare('UPDATE users SET password_hash = ?, token = ? WHERE id = ?').run(hashPassword(next), newToken(), user.id);
     // 保留当前设备会话，同时注销该账号在其他设备上的全部旧会话
-    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?').run(user.id, currentToken);
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?').run(user.id, hashToken(currentToken));
   });
   updatePwd();
   return c.json({ ok: true });

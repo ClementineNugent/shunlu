@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +9,7 @@ import sharp from 'sharp';
 process.env.SHUNLU_TEST_IN_MEMORY = '1';
 process.env.DASHSCOPE_API_KEY = '';
 
-const { db } = await import('./db.js');
+const { db, hashStoredSessionTokens } = await import('./db.js');
 assert.ok(db.memory);
 const { AiUnavailableError, parseAnalyzeResponse, parseCompareResponse, parseRecheckModerationResponse } = await import('./ai.js');
 const { createApp } = await import('./app.js');
@@ -114,6 +115,70 @@ describe('Session revocation on password change', () => {
 
     const meB = await app.request('/api/me', { headers: { 'x-user-token': tokenB } });
     assert.equal(meB.status, 401);
+  });
+});
+
+describe('Session tokens are hashed at rest', () => {
+  const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
+
+  it('stores only the SHA-256 hash of user and admin session tokens, never the plaintext', async () => {
+    const regRes = await app.request('/api/auth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: '令牌哈希测试', password: 'password123' }),
+    });
+    assert.equal(regRes.status, 200);
+    const { token } = (await regRes.json()) as { token: string };
+
+    const row = db.prepare('SELECT token FROM sessions').get() as { token: string };
+    assert.notEqual(row.token, token);
+    assert.equal(row.token, sha256(token));
+
+    const me = await app.request('/api/me', { headers: { 'x-user-token': token } });
+    assert.equal(me.status, 200);
+
+    const adminToken = createAdminSession();
+    const adminRow = db.prepare('SELECT token FROM admin_sessions').get() as { token: string };
+    assert.notEqual(adminRow.token, adminToken);
+    assert.equal(adminRow.token, sha256(adminToken));
+
+    const logout = await app.request('/api/auth/logout', {
+      method: 'POST',
+      headers: { 'x-user-token': token },
+    });
+    assert.equal(logout.status, 200);
+    const meAfter = await app.request('/api/me', { headers: { 'x-user-token': token } });
+    assert.equal(meAfter.status, 401);
+  });
+
+  it('migrates legacy plaintext session rows to hashes without logging users out', async () => {
+    db.prepare("INSERT INTO users (id, token, nickname, created_at) VALUES ('legacy1', 'legacy-user-token', '老用户', 1)").run();
+    db.prepare('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(
+      'legacy-plaintext-session-token',
+      'legacy1',
+      Date.now(),
+      Date.now() + 86400_000,
+    );
+    db.prepare('INSERT INTO admin_sessions (token, created_at, expires_at) VALUES (?, ?, ?)').run(
+      'legacy-plaintext-admin-token',
+      Date.now(),
+      Date.now() + 86400_000,
+    );
+
+    hashStoredSessionTokens();
+
+    const row = db.prepare('SELECT token FROM sessions').get() as { token: string };
+    assert.equal(row.token, sha256('legacy-plaintext-session-token'));
+    const adminRow = db.prepare('SELECT token FROM admin_sessions').get() as { token: string };
+    assert.equal(adminRow.token, sha256('legacy-plaintext-admin-token'));
+
+    const me = await app.request('/api/me', { headers: { 'x-user-token': 'legacy-plaintext-session-token' } });
+    assert.equal(me.status, 200);
+
+    // 幂等：重复迁移不能把哈希再哈希一遍
+    hashStoredSessionTokens();
+    const meAgain = await app.request('/api/me', { headers: { 'x-user-token': 'legacy-plaintext-session-token' } });
+    assert.equal(meAgain.status, 200);
   });
 });
 
