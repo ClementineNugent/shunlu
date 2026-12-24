@@ -85,7 +85,7 @@ export default function Poster({ nickname, seq, level, issues, handled = 0, conf
       ctx.fillStyle = '#0f172a';
       ctx.font = 'bold 44px "PingFang SC", "Microsoft YaHei", sans-serif';
       ctx.fillText(nickname, 100, 390);
-      ctx.fillStyle = '#1677ff';
+      ctx.fillStyle = '#0e5fd8';
       ctx.font = '30px "PingFang SC", "Microsoft YaHei", sans-serif';
       ctx.fillText(seq ? `第 ${seq} 号顺路体检官 · ${level}` : level, 100, 445);
 
@@ -96,7 +96,7 @@ export default function Poster({ nickname, seq, level, issues, handled = 0, conf
       ] as const;
       items.forEach(([n, label], i) => {
         const x = 100 + i * 190;
-        ctx.fillStyle = '#1677ff';
+        ctx.fillStyle = '#0e5fd8';
         ctx.font = 'bold 72px "PingFang SC", "Microsoft YaHei", sans-serif';
         ctx.fillText(String(n), x, 580);
         ctx.fillStyle = '#64748b';
@@ -149,7 +149,7 @@ export default function Poster({ nickname, seq, level, issues, handled = 0, conf
       <button
         type="button"
         onClick={onClose}
-        className="fixed right-4 z-10 grid h-10 w-10 place-items-center rounded-full bg-white/20 text-white active:bg-white/30"
+        className="fixed right-4 z-10 grid h-11 w-11 place-items-center rounded-full bg-white/20 text-white active:bg-white/30"
         style={{ top: 'calc(var(--sat, 0px) + 12px)' }}
         aria-label="关闭"
       >

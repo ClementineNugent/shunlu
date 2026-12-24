@@ -1,4 +1,4 @@
-import { AlertCircle, ChevronLeft, Loader2, MapPin } from 'lucide-react';
+import { AlertCircle, Camera, ChevronLeft, Image as ImageIcon, Loader2, MapPin, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { appHomePath } from '../App';
@@ -6,6 +6,7 @@ import CameraViewfinder from '../components/capture/CameraViewfinder';
 import { DemoDoneView, SubmitDoneView } from '../components/capture/CaptureResultView';
 import DuplicateAlertSheet from '../components/capture/DuplicateAlertSheet';
 import IssueConfirmForm, { type CaptureAnalysis } from '../components/capture/IssueConfirmForm';
+import ConfirmDialog from '../components/ConfirmDialog';
 import type { MosaicHandle } from '../components/MosaicEditor';
 import { api, fetchAuthedBlobUrl, type NearbyIssue } from '../lib/api';
 import { useCaptureLocation } from '../lib/useCaptureLocation';
@@ -33,6 +34,7 @@ export default function Capture() {
   const [dupModalOpen, setDupModalOpen] = useState(false);
   const [dupDismissed, setDupDismissed] = useState(false);
   const [confirmingDupId, setConfirmingDupId] = useState<string | null>(null);
+  const [discardAction, setDiscardAction] = useState<'leave' | 'retake' | null>(null);
   const promptedDraftKeyRef = useRef('');
 
   const mosaic = useRef<MosaicHandle>(null);
@@ -74,6 +76,18 @@ export default function Capture() {
     window.addEventListener('shunlu:back', onBack, { capture: true });
     return () => window.removeEventListener('shunlu:back', onBack, { capture: true });
   }, [dupModalOpen]);
+
+  useEffect(() => {
+    if (step !== 'confirm' || dupModalOpen || discardAction) return;
+    const onBack = (e: Event) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setDiscardAction('leave');
+    };
+    window.addEventListener('shunlu:back', onBack);
+    return () => window.removeEventListener('shunlu:back', onBack);
+  }, [step, dupModalOpen, discardAction]);
 
   useEffect(() => {
     if (step === 'pick') {
@@ -269,18 +283,64 @@ export default function Capture() {
     }
   }
 
-  const goBack = () => ((window.history.state?.idx ?? 0) > 0 ? nav(-1) : nav(appHomePath()));
+  const leavePage = () => ((window.history.state?.idx ?? 0) > 0 ? nav(-1) : nav(appHomePath()));
+
+  function handleHeaderBack() {
+    if (step === 'confirm') {
+      setDiscardAction('leave');
+      return;
+    }
+    leavePage();
+  }
+
+  function confirmDiscard() {
+    const action = discardAction;
+    setDiscardAction(null);
+    if (draft && !draft.isDemo) {
+      api(`/api/drafts/${draft.id}`, { method: 'DELETE' }).catch(() => {});
+    }
+    revokeBlobUrl(preview);
+    revokeBlobUrl(draft?.photo);
+    revokeBlobUrl(demoPhoto);
+    setDraft(null);
+    setForm(null);
+    setDemoReport(null);
+    setDemoPhoto('');
+    if (action === 'retake') {
+      setStep('pick');
+    } else {
+      leavePage();
+    }
+  }
 
   return (
-    <div className="safe-bottom min-h-full bg-surface [--sb-pad:7rem]">
-      <header className="safe-top sticky top-0 z-20 flex items-center gap-1 border-b border-slate-200/70 bg-white/95 px-2 pb-2 backdrop-blur-md [--st-pad:0.5rem]">
-        <button onClick={goBack} className="grid h-10 w-10 place-items-center rounded-full text-slate-700 transition active:scale-90 active:bg-slate-100" aria-label="返回">
+    <div className="safe-bottom min-h-full bg-surface [--sb-pad:7.5rem]">
+      <header className="safe-top sticky top-0 z-20 flex items-center gap-1 border-b border-slate-200 bg-white/98 px-2 pb-2 backdrop-blur-sm [--st-pad:0.5rem]">
+        <button
+          type="button"
+          onClick={handleHeaderBack}
+          className="grid h-11 w-11 place-items-center rounded-full text-ink transition active:scale-90 active:bg-slate-100"
+          aria-label="返回"
+        >
           <ChevronLeft className="h-6 w-6" />
         </button>
-        <h1 className="text-[17px] font-semibold text-slate-900">记录路障</h1>
-        <div className="ml-auto mr-2 flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[12px] text-slate-600">
-          <MapPin className="h-3.5 w-3.5 text-brand" />
-          <span className="max-w-[140px] truncate">{geo.district || geo.city || (pos ? '已定位' : locError ? '未定位' : '定位中…')}</span>
+        <h1 className="text-[17px] font-bold text-ink">记录路障</h1>
+        <div className="ml-auto mr-1.5 flex items-center gap-1.5">
+          {step === 'confirm' ? (
+            <button
+              type="button"
+              onClick={() => setDiscardAction('retake')}
+              className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-[12.5px] font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              重拍
+            </button>
+          ) : (
+            <div className="flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[12px] text-slate-700">
+              <MapPin className="h-3.5 w-3.5 text-brand" />
+              <span className="max-w-[140px] truncate">{geo.district || geo.city || (pos ? '已定位' : locError ? '未定位' : '定位中…')}</span>
+            </div>
+          )}
         </div>
       </header>
 
@@ -342,14 +402,38 @@ export default function Capture() {
             )}
           </div>
           {step === 'rejected' && (
-            <div className="sheet-up mt-4 rounded-2xl border border-slate-200/80 bg-white p-5 text-center shadow-xs" role="alert">
-              <div className="mx-auto grid h-11 w-11 place-items-center rounded-full bg-amber-50 text-amber-500">
-                <AlertCircle className="h-6 w-6" />
+            <div className="sheet-up mt-4 rounded-2xl border border-slate-200 bg-white p-5" role="alert">
+              <div className="flex items-start gap-3">
+                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-700">
+                  <AlertCircle className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[15px] font-bold text-ink">未能识别到明确的无障碍路障</p>
+                  <p className="mt-1 text-[13.5px] leading-relaxed text-slate-700">{reason}</p>
+                </div>
               </div>
-              <p className="mt-3 text-[15px] font-medium text-slate-800">{reason}</p>
-              <button onClick={() => setStep('pick')} className="mt-4 w-full rounded-xl bg-brand py-3 text-[15px] font-semibold text-white transition active:scale-[0.98] active:bg-brand-dark">
-                重新拍一张
-              </button>
+              <ul className="mt-3 space-y-1 border-t border-slate-100 pt-3 text-[12.5px] leading-relaxed text-slate-600">
+                <li>1. 请走近一些，把障碍物和周边盲道/坡道/台阶同时拍清楚</li>
+                <li>2. 避免强逆光、手抖模糊，或仅拍摄远处街景与室内画面</li>
+              </ul>
+              <div className="mt-4 grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => cameraInput.current?.click()}
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-brand text-[14px] font-semibold text-white active:bg-brand-dark"
+                >
+                  <Camera className="h-4 w-4" />
+                  重新拍照
+                </button>
+                <button
+                  type="button"
+                  onClick={() => albumInput.current?.click()}
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-[14px] font-semibold text-ink hover:bg-slate-50"
+                >
+                  <ImageIcon className="h-4 w-4 text-slate-600" />
+                  从相册重选
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -427,6 +511,16 @@ export default function Capture() {
           }}
         />
       )}
+      <ConfirmDialog
+        open={discardAction !== null}
+        title={discardAction === 'retake' ? '放弃当前照片并重拍？' : '离开当前记录页面？'}
+        description="离开后本次识别结果和手动打码内容将不会保留。"
+        confirmLabel={discardAction === 'retake' ? '确认重拍' : '确认离开'}
+        cancelLabel="继续编辑"
+        danger
+        onConfirm={confirmDiscard}
+        onCancel={() => setDiscardAction(null)}
+      />
     </div>
   );
 }

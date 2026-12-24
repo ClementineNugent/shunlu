@@ -173,10 +173,10 @@ export const STATUS_TEXT: Record<Issue['status'], string> = {
   fixed: '已整改',
 };
 export const STATUS_COLOR: Record<Issue['status'], string> = {
-  pending: '#ef4444',
-  reported: '#f59e0b',
-  processing: '#2563eb',
-  fixed: '#10b981',
+  pending: '#dc2626',
+  reported: '#b45309',
+  processing: '#0e5fd8',
+  fixed: '#047857',
 };
 export const SEVERITY_TEXT: Record<number, string> = { 1: '轻微不便', 2: '影响通行', 3: '安全隐患' };
 

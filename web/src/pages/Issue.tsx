@@ -1,13 +1,15 @@
-import { Check, ChevronLeft, ChevronRight, MapPin, Pencil, Share2, ThumbsUp, Trash2 } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Expand, MapPin, Pencil, RotateCcw, Share2, ThumbsUp, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { appHomePath } from '../App';
 import CategoryIcon from '../components/CategoryIcon';
+import ConfirmDialog from '../components/ConfirmDialog';
 import { AiVerifiedBadge, PassabilityPill, StatusBadge } from '../components/IssueCard';
 import HandleSection from '../components/issue/HandleSection';
 import IssueEditModal, { type EditFormState } from '../components/issue/IssueEditModal';
 import IssueTimeline from '../components/issue/IssueTimeline';
 import PassabilityBar from '../components/issue/PassabilityBar';
+import PhotoLightbox from '../components/PhotoLightbox';
 import ReportTextCard from '../components/ReportTextCard';
 import SpeakButton from '../components/SpeakButton';
 import {
@@ -38,6 +40,8 @@ export default function IssuePage() {
   const [verifyingFixed, setVerifyingFixed] = useState(false);
   const [verifyError, setVerifyError] = useState('');
   const [editing, setEditing] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [lightbox, setLightbox] = useState<{ src: string; caption?: string } | null>(null);
   const [editForm, setEditForm] = useState<EditFormState>({ title: '', description: '', category: '', severity: 2 });
   const handleAnchorRef = useRef<HTMLDivElement>(null);
   const scrolledRef = useRef(false);
@@ -233,10 +237,10 @@ export default function IssuePage() {
 
   async function removeIssue() {
     if (busy) return;
-    if (!window.confirm('确定要撤回/删除这条标记吗？删除后将不再在地图上展示。')) return;
     setBusy(true);
     try {
       await api(`/api/issues/${id}`, { method: 'DELETE' });
+      setDeleteDialogOpen(false);
       toast('已删除该标记');
       nav(appHomePath(), { replace: true });
     } catch (e) {
@@ -258,15 +262,44 @@ export default function IssuePage() {
 
   if (error) {
     return (
-      <div className="safe-top p-10 text-center text-slate-500">
-        <p>{error}</p>
-        <button onClick={() => nav(appHomePath())} className="mt-4 font-medium text-brand">
-          返回地图
-        </button>
+      <div className="safe-top flex min-h-[60vh] flex-col items-center justify-center p-6 text-center">
+        <div className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-5">
+          <p className="text-[15px] font-semibold text-ink">加载问题详情失败</p>
+          <p className="mt-1.5 text-[13.5px] text-slate-600">{error}</p>
+          <div className="mt-4 flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={load}
+              className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-brand text-[14px] font-semibold text-white active:bg-brand-dark"
+            >
+              <RotateCcw className="h-4 w-4" />
+              重试加载
+            </button>
+            <button
+              type="button"
+              onClick={() => nav(appHomePath())}
+              className="min-h-11 w-full rounded-xl border border-slate-200 bg-white text-[14px] font-semibold text-slate-700"
+            >
+              返回地图
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
-  if (!issue) return <div className="safe-top p-10 text-center text-slate-400">加载中…</div>;
+  if (!issue) {
+    return (
+      <div className="min-h-full bg-surface p-4" aria-busy="true" aria-label="正在加载问题详情">
+        <div className="h-56 w-full rounded-2xl bg-slate-200/70" />
+        <div className="mt-3.5 space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
+          <div className="h-5 w-32 rounded bg-slate-100" />
+          <div className="h-6 w-3/4 rounded bg-slate-100" />
+          <div className="h-4 w-full rounded bg-slate-100" />
+          <div className="h-11 w-full rounded-xl bg-slate-100" />
+        </div>
+      </div>
+    );
+  }
 
   const navUrl = `https://apis.map.qq.com/uri/v1/marker?marker=coord:${issue.lat},${issue.lng};title:${encodeURIComponent(issue.title)};addr:${encodeURIComponent(issue.address)}&referer=shunlu`;
   const hasFreshPass = !!issue.passStatus && !!issue.passAt && isPassFresh(issue.passAt);
@@ -296,75 +329,126 @@ export default function IssuePage() {
 
   return (
     <div className="safe-bottom min-h-full bg-surface [--sb-pad:2.5rem]">
-      <header className="safe-top sticky top-0 z-20 flex items-center gap-1 border-b border-slate-200/70 bg-white/95 px-2 pb-2 backdrop-blur-md [--st-pad:0.5rem]">
-        <button onClick={() => ((window.history.state?.idx ?? 0) > 0 ? nav(-1) : nav(appHomePath()))} className="grid h-10 w-10 place-items-center rounded-full text-slate-700 active:bg-slate-100" aria-label="返回">
+      <header className="safe-top sticky top-0 z-20 flex items-center gap-1 border-b border-slate-200 bg-white/98 px-2 pb-2 backdrop-blur-sm [--st-pad:0.5rem]">
+        <button
+          type="button"
+          onClick={() => ((window.history.state?.idx ?? 0) > 0 ? nav(-1) : nav(appHomePath()))}
+          className="grid h-11 w-11 place-items-center rounded-full text-ink active:bg-slate-100"
+          aria-label="返回"
+        >
           <ChevronLeft className="h-6 w-6" />
         </button>
-        <h1 className="text-[17px] font-semibold text-slate-900">问题详情与处理</h1>
-        <div className="ml-auto flex items-center gap-1 pr-1">
+        <h1 className="text-[17px] font-bold text-ink">问题详情与处理</h1>
+        <div className="ml-auto flex items-center gap-0.5 pr-1">
           {issue.canManage && (
             <>
-              <button onClick={openEdit} className="grid h-9 w-9 place-items-center rounded-full text-slate-600 active:bg-slate-100" aria-label="编辑标记" title="编辑标记">
+              <button
+                type="button"
+                onClick={openEdit}
+                className="grid h-11 w-11 place-items-center rounded-full text-slate-700 hover:bg-slate-100"
+                aria-label="编辑标记"
+                title="编辑标记"
+              >
                 <Pencil className="h-4 w-4" />
               </button>
-              <button onClick={removeIssue} className="grid h-9 w-9 place-items-center rounded-full text-red-500 active:bg-red-50" aria-label="删除我的标记" title="删除标记">
+              <button
+                type="button"
+                onClick={() => setDeleteDialogOpen(true)}
+                className="grid h-11 w-11 place-items-center rounded-full text-red-600 hover:bg-red-50"
+                aria-label="删除我的标记"
+                title="删除标记"
+              >
                 <Trash2 className="h-4 w-4" />
               </button>
             </>
           )}
-          <button onClick={share} className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[14px] font-medium text-brand active:bg-brand-soft" aria-label="分享">
+          <button
+            type="button"
+            onClick={share}
+            className="inline-flex min-h-11 items-center gap-1 rounded-xl px-3 text-[14px] font-semibold text-brand active:bg-brand-soft"
+            aria-label="分享"
+          >
             <Share2 className="h-4 w-4" />
             分享
           </button>
         </div>
       </header>
 
-      <img src={assetUrl(issue.photo)} alt={`现场照片：${issue.description}`} className="max-h-[46vh] w-full bg-slate-950 object-contain" />
+      <button
+        type="button"
+        onClick={() => setLightbox({ src: assetUrl(issue.photo), caption: issue.title })}
+        className="group relative block w-full bg-slate-950 focus-visible:outline-offset-[-2px]"
+        aria-label="点击查看大图查看现场照片"
+      >
+        <img
+          src={assetUrl(issue.photo)}
+          alt={`现场照片：${issue.description}`}
+          className="max-h-[44vh] w-full object-contain"
+        />
+        <span className="pointer-events-none absolute bottom-3 right-3 inline-flex items-center gap-1 rounded-full bg-slate-950/75 px-2.5 py-1 text-[12px] font-medium text-white backdrop-blur-xs">
+          <Expand className="h-3.5 w-3.5" />
+          查看大图
+        </span>
+      </button>
 
       <div className="space-y-3.5 p-4">
-        <section className="rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xs">
+        <section className="rounded-2xl border border-slate-200 bg-white p-4">
           <div className="flex flex-wrap items-center gap-1.5">
             <StatusBadge status={issue.status} />
-            {issue.aiVerifiedFixed && issue.status === 'fixed' && <AiVerifiedBadge />}
-            {showHeaderPassPill && (
+            {showHeaderPassPill ? (
               <PassabilityPill passStatus={issue.passStatus} passAt={issue.passAt} passNearby={issue.passNearby} />
-            )}
-            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">{SEVERITY_TEXT[issue.severity]}</span>
+            ) : issue.aiVerifiedFixed && issue.status === 'fixed' ? (
+              <AiVerifiedBadge />
+            ) : null}
+            <span className="text-[12px] font-medium text-slate-600">· {SEVERITY_TEXT[issue.severity]}</span>
           </div>
-          <h2 className="mt-2.5 flex items-start gap-2 text-[19px] font-bold leading-snug text-slate-900">
+
+          <h2 className="mt-2.5 flex items-start gap-2.5 text-[19px] font-bold leading-snug text-ink">
             <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand">
               <CategoryIcon category={issue.category} className="h-4 w-4" />
             </span>
             <span className="min-w-0 flex-1 break-words">{issue.title}</span>
           </h2>
-          <div className="mt-2 flex items-center justify-between gap-2">
-            <span className="inline-flex min-w-0 items-center gap-1 text-[12px] text-slate-400">
-              <span className="truncate">{issue.nickname}</span>
-              {issue.isGuestAuthor && <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">访客</span>}
-              <span className="shrink-0">· {timeAgo(issue.createdAt)}</span>
+
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-[12.5px] text-slate-600">
+              <span className="truncate font-medium text-slate-700">{issue.nickname}</span>
+              {issue.isGuestAuthor && (
+                <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[12px] font-medium text-slate-600">访客</span>
+              )}
+              <span className="shrink-0 tabular-nums">· {timeAgo(issue.createdAt)}</span>
             </span>
             <SpeakButton className="shrink-0" text={speechSummary} />
           </div>
-          <p className="mt-2 text-[14px] leading-relaxed text-slate-600">{issue.description}</p>
-          <a href={navUrl} target="_blank" rel="noreferrer" className="mt-3 flex items-center gap-1.5 rounded-xl bg-slate-50 px-3 py-2 text-[13px] text-slate-700">
+
+          <p className="mt-3 text-[14.5px] leading-relaxed text-slate-700">{issue.description}</p>
+
+          <a
+            href={navUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-3.5 flex min-h-11 items-center gap-2 border-y border-slate-100 py-2.5 text-[13.5px] text-slate-700 transition hover:text-brand"
+          >
             <MapPin className="h-4 w-4 shrink-0 text-brand" />
             <span className="flex-1 truncate">{issue.address || `${issue.lat.toFixed(5)}, ${issue.lng.toFixed(5)}`}</span>
             <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
           </a>
+
           <button
+            type="button"
             onClick={confirm}
             disabled={busy || issue.confirmed || issue.mine}
-            className="mt-3.5 flex w-full items-center justify-center gap-1.5 rounded-xl border border-brand bg-brand-soft/40 py-2.5 text-[15px] font-semibold text-brand transition active:bg-brand-soft disabled:border-slate-200 disabled:bg-slate-50 disabled:text-slate-400"
+            className="mt-3.5 flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-brand bg-brand-soft/60 text-[14.5px] font-semibold tabular-nums text-brand transition active:bg-brand-soft disabled:border-slate-200 disabled:bg-surface disabled:text-slate-600"
           >
             {issue.confirmed ? <Check className="h-4 w-4" /> : <ThumbsUp className="h-4 w-4" />}
             {issue.mine ? `我发布的标记 · ${issue.confirmCount} 人也遇到` : issue.confirmed ? `已确认 · ${issue.confirmCount} 人也遇到` : `我也遇到（${issue.confirmCount}）`}
           </button>
         </section>
 
-        {/* 1. 附近路人 1 秒顺手确认通行（解决“过几天谁记得回来看”与视障朋友出门决策） */}
+        {/* 1. 附近路人 1 秒顺手确认通行 */}
         <PassabilityBar issue={issue} busy={busy} onSubmitPassability={submitPassability} />
 
-        {/* 2. 显性问题处理与 AI 验真闭环 */}
+        {/* 2. 问题处理与 AI 验真闭环 */}
         <div id="handle" ref={handleAnchorRef} className="scroll-mt-16">
           <HandleSection
             issue={issue}
@@ -380,6 +464,7 @@ export default function IssuePage() {
             onResolveWithPhoto={submitResolve}
             onSubmitRecheckStillBlocked={(photo) => addUpdate('recheck', photo)}
             onReopen={submitReopen}
+            onPreviewPhoto={(src, caption) => setLightbox({ src, caption })}
           />
         </div>
 
@@ -394,7 +479,7 @@ export default function IssuePage() {
         />
 
         {/* 4. 完整处理与复查时间线 */}
-        <IssueTimeline issue={issue} />
+        <IssueTimeline issue={issue} onPreviewPhoto={(src, caption) => setLightbox({ src, caption })} />
       </div>
 
       {editing && (
@@ -407,6 +492,24 @@ export default function IssuePage() {
           onClose={() => setEditing(false)}
         />
       )}
+
+      <ConfirmDialog
+        open={deleteDialogOpen}
+        title="删除这条路障标记？"
+        description="删除后将不再在顺路地图与报告中展示，此操作无法撤销。"
+        confirmLabel="确认删除"
+        cancelLabel="取消"
+        danger
+        busy={busy}
+        onConfirm={removeIssue}
+        onCancel={() => setDeleteDialogOpen(false)}
+      />
+
+      <PhotoLightbox
+        src={lightbox?.src || null}
+        caption={lightbox?.caption}
+        onClose={() => setLightbox(null)}
+      />
     </div>
   );
 }

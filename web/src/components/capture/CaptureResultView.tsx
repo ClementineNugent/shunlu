@@ -1,4 +1,4 @@
-import { Camera, CheckCircle2, FileText, ShieldCheck, Sparkles } from 'lucide-react';
+import { Camera, CheckCircle2, FileText, ShieldCheck, UserCheck } from 'lucide-react';
 import ReportTextCard from '../ReportTextCard';
 
 export function DemoDoneView({
@@ -28,7 +28,7 @@ export function DemoDoneView({
             <ShieldCheck className="h-4 w-4 shrink-0" />
             {aiMock ? '模拟识别，未执行自动打码' : blurredCount > 0 ? `示例图已自动打码 ${blurredCount} 处隐私` : '示例图未检测到需自动打码的区域'}
           </span>
-          <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-brand">试玩预览</span>
+          <span className="rounded-full bg-brand-soft px-2.5 py-0.5 text-[12px] font-semibold text-brand">试玩预览</span>
         </div>
         <img src={photoSrc} alt="示例图打码效果" className="max-h-56 w-full rounded-xl bg-slate-950 object-contain" />
       </section>
@@ -48,7 +48,7 @@ export function DemoDoneView({
             onClick={onUpgrade}
             className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-brand/30 bg-white py-3 text-[14px] font-semibold text-brand transition active:bg-brand-soft"
           >
-            <Sparkles className="h-4 w-4" />
+            <UserCheck className="h-4 w-4" />
             升级正式账号，记录积分上排行榜
           </button>
         )}
@@ -93,7 +93,7 @@ export function SubmitDoneView({
             onClick={onUpgrade}
             className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl border border-brand/30 bg-brand-soft/45 py-3 text-[14px] font-semibold text-brand transition active:scale-[0.98]"
           >
-            <Sparkles className="h-4 w-4" />
+            <UserCheck className="h-4 w-4" />
             设个昵称转正，永久保存并入榜
           </button>
         )}

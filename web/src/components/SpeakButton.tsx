@@ -127,8 +127,8 @@ export default function SpeakButton({ text, label = '语音播报', className = 
       type="button"
       onClick={toggle}
       aria-pressed={speaking}
-      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium transition active:scale-95 ${
-        speaking ? 'bg-brand text-white shadow-xs' : 'bg-brand-soft text-brand'
+      className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 py-2 text-[13px] font-medium transition active:scale-95 ${
+        speaking ? 'border-brand bg-brand text-white' : 'border-brand/20 bg-brand-soft text-brand'
       } ${className}`}
     >
       {speaking ? <Square className="h-3.5 w-3.5 fill-current" /> : <Volume2 className="h-3.5 w-3.5" />}
