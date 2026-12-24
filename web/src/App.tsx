@@ -25,7 +25,7 @@ export const isAppEntryHost = () => Capacitor.isNativePlatform() || window.locat
 export const appHomePath = () => (isAppEntryHost() ? '/' : '/app');
 
 const PageFallback = (
-  <div className="safe-top grid min-h-[50vh] place-items-center text-[14px] text-slate-400">加载中…</div>
+  <div className="safe-top grid min-h-[50vh] place-items-center text-[14px] text-slate-600">加载中…</div>
 );
 
 export default function App() {
@@ -39,7 +39,7 @@ export default function App() {
     loc.pathname.startsWith('/download') ||
     (!appHost && (loc.pathname === '/' || loc.pathname === '/index.html'));
   const isFullPage = isAdmin || isSite;
-  const showNav = !isFullPage && !loc.pathname.startsWith('/capture') && !loc.pathname.startsWith('/issue');
+  const showNav = !isFullPage && !loc.pathname.startsWith('/capture') && !loc.pathname.startsWith('/issue') && !loc.pathname.startsWith('/rank');
 
   const ref = useRef({ path: loc.pathname, nav, toast, lastBack: 0 });
   ref.current.path = loc.pathname;

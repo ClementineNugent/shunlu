@@ -643,7 +643,6 @@ export function LandingFooter({ appUrl }: { appUrl: (path?: string) => string })
                 MIT 协议
               </a>
             </span>
-            <div className="socials" />
             <span className="credits">地图数据由腾讯位置服务与 OpenStreetMap 提供</span>
           </div>
         </div>

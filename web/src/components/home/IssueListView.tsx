@@ -1,4 +1,4 @@
-import { Camera, ChevronRight, Footprints, List, Map as MapIcon, MapPin, Route, Search, Wrench, X } from 'lucide-react';
+import { Camera, ChevronRight, Footprints, List, Map as MapIcon, MapPin, Route, Search, X } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { shouldShowPassPill, type Issue } from '../../lib/api';
@@ -95,21 +95,21 @@ export default function IssueListView({
 
   return (
     <div className="flex min-h-full flex-col bg-surface">
-      <header className="safe-top sticky top-0 z-10 border-b border-slate-200/70 bg-white/95 px-4 pb-2.5 backdrop-blur-md [--st-pad:0.75rem]">
+      <header className="safe-top sticky top-0 z-10 border-b border-slate-200 bg-white/98 px-4 pb-2.5 backdrop-blur-sm [--st-pad:0.75rem]">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <img src="/logo.svg" width={30} height={30} alt="" className="shrink-0 rounded-lg" />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
-                <h1 className="shrink-0 whitespace-nowrap text-[16px] font-bold leading-none tracking-tight text-slate-900">顺路</h1>
+                <h1 className="shrink-0 whitespace-nowrap text-[16px] font-bold leading-none tracking-tight text-ink">顺路</h1>
                 {city && (
-                  <span className="max-w-[104px] truncate whitespace-nowrap rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-medium leading-tight text-brand">
+                  <span className="max-w-[108px] truncate whitespace-nowrap rounded-full bg-brand-soft px-2 py-0.5 text-[12px] font-medium leading-tight text-brand">
                     {city}
                   </span>
                 )}
               </div>
               {stats && (
-                <p className="mt-1 truncate whitespace-nowrap text-[11px] leading-none text-slate-500">
+                <p className="mt-1 truncate whitespace-nowrap text-[12px] leading-none tabular-nums text-slate-600">
                   {stats.issues} 处记录
                   {(stats.processing ?? 0) > 0 ? ` · ${stats.processing} 处理中` : ''} · {stats.fixed} 已整改
                 </p>
@@ -117,26 +117,28 @@ export default function IssueListView({
             </div>
           </div>
           {hasMap && (
-            <div className="relative grid shrink-0 grid-cols-2 rounded-xl bg-slate-100 p-0.5 text-[12px]" role="tablist">
+            <div className="relative grid shrink-0 grid-cols-2 rounded-xl bg-slate-100 p-0.5 text-[12.5px]" role="tablist" aria-label="视图切换">
               <span
                 aria-hidden
                 className="pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-lg bg-white shadow-xs transition-transform duration-200 ease-out"
                 style={{ transform: view === 'map' ? 'translateX(0%)' : 'translateX(100%)' }}
               />
               <button
+                type="button"
                 role="tab"
                 aria-selected={view === 'map'}
                 onClick={() => onViewChange('map')}
-                className={`relative z-10 flex items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium transition-colors duration-200 ${view === 'map' ? 'text-brand' : 'text-slate-500'}`}
+                className={`relative z-10 flex min-h-9 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 font-semibold transition-colors ${view === 'map' ? 'text-brand' : 'text-slate-600'}`}
               >
                 <MapIcon className="h-3.5 w-3.5" />
                 地图
               </button>
               <button
+                type="button"
                 role="tab"
                 aria-selected={view === 'list'}
                 onClick={() => onViewChange('list')}
-                className={`relative z-10 flex items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium transition-colors duration-200 ${view === 'list' ? 'text-brand' : 'text-slate-500'}`}
+                className={`relative z-10 flex min-h-9 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 font-semibold transition-colors ${view === 'list' ? 'text-brand' : 'text-slate-600'}`}
               >
                 <List className="h-3.5 w-3.5" />
                 列表
@@ -146,36 +148,36 @@ export default function IssueListView({
         </div>
 
         <div className="mt-2.5 flex items-center gap-2">
-          <div className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <div className="relative flex min-h-11 min-w-0 flex-1 items-center rounded-xl border border-slate-200 bg-surface pl-3 pr-1 transition focus-within:border-brand focus-within:bg-white">
+            <Search className="h-4 w-4 shrink-0 text-slate-500" />
             <input
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
               placeholder="搜索地点、城市或路障…"
-              className="h-9 w-full rounded-xl border border-slate-200/90 bg-slate-50 pl-9 pr-8 text-[13px] text-slate-900 outline-none transition focus:border-brand focus:bg-white"
+              className="min-w-0 flex-1 bg-transparent px-2 text-[13.5px] text-ink outline-none placeholder:text-slate-500"
               aria-label="搜索路障"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => onQueryChange('')}
-                className="absolute right-2.5 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded-full bg-slate-200 text-slate-500"
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-200/70"
                 aria-label="清空搜索"
               >
-                <X className="h-3 w-3" />
+                <X className="h-4 w-4" />
               </button>
             )}
           </div>
           <button
             type="button"
             onClick={onOpenRoutePlanner}
-            className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[12.5px] font-semibold transition active:scale-95 ${
+            className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-[13px] font-semibold transition active:scale-95 ${
               routeSession
-                ? 'bg-brand text-white shadow-xs shadow-brand/25'
-                : 'bg-brand-soft text-brand ring-1 ring-brand/15'
+                ? 'bg-brand text-white'
+                : 'border border-brand/25 bg-brand-soft text-brand'
             }`}
           >
-            <Route className="h-3.5 w-3.5" />
+            <Route className="h-4 w-4" />
             {routeSession ? '沿途路况' : '查顺路'}
           </button>
         </div>
@@ -193,7 +195,7 @@ export default function IssueListView({
         </div>
       </header>
 
-      <div className="flex-1 space-y-2.5 p-4">
+      <div className="flex-1 space-y-3 p-4">
         {routeSession && (
           <RouteCheckSheet
             key={routeSession.id}
@@ -208,44 +210,43 @@ export default function IssueListView({
           />
         )}
 
-        {/* 列表页直达问题处理与顺手确认入口卡 */}
-        <Link
-          to="/tasks"
-          className="flex items-center gap-3 rounded-2xl border border-teal-200/80 bg-gradient-to-r from-teal-50/85 to-brand-soft/65 px-3.5 py-3 shadow-2xs transition active:scale-[0.99]"
-        >
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-teal-600 shadow-2xs">
-            <Footprints className="h-4 w-4" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[13.5px] font-bold text-slate-900">问题处理台 · 顺手帮确认</p>
-            <p className="mt-0.5 truncate text-[11.5px] text-slate-600">
-              {needConfirmCount > 0 ? `${needConfirmCount} 处急需回看` : '顺手确认现在能不能走'}
-              {processingCount > 0 ? ` · ${processingCount} 处处理中` : ' · 认领处理推动整改'}
-            </p>
-          </div>
-          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-brand px-2.5 py-1 text-[11.5px] font-semibold text-white">
-            <Wrench className="h-3 w-3" />
-            去处理
-            <ChevronRight className="h-3.5 w-3.5" />
-          </span>
-        </Link>
+        {/* 克制纸面待回看提示条 */}
+        {needConfirmCount > 0 && (
+          <Link
+            to="/tasks"
+            className="flex min-h-14 items-center gap-3 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 transition hover:border-slate-300 active:scale-[0.99]"
+          >
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-teal-50 text-teal-700">
+              <Footprints className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[13.5px] font-semibold tabular-nums text-ink">{needConfirmCount} 处急需路人顺手确认</p>
+              <p className="mt-0.5 truncate text-[12px] tabular-nums text-slate-600">
+                {processingCount > 0 ? `${processingCount} 处处理中 · ` : ''}前往处理台帮视障朋友看一眼路况
+              </p>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-slate-500" />
+          </Link>
+        )}
 
         {grouped.length > 0 && (
-          <div className="flex items-center justify-between px-0.5 text-[12px]">
-            <span className="text-slate-500">
+          <div className="flex items-center justify-between px-0.5 text-[12.5px]">
+            <span className="tabular-nums text-slate-600">
               {shown.length < total ? `已加载 ${shown.length}/${total} 条` : `共 ${shown.length} 条`}
               {shown.length > grouped.length && ` · 合并为 ${grouped.length} 处`}
             </span>
-            <div className="inline-flex rounded-full bg-slate-200/70 p-0.5 font-medium">
+            <div className="inline-flex rounded-xl bg-slate-200/75 p-0.5 font-semibold">
               <button
+                type="button"
                 onClick={onSortLatest}
-                className={`rounded-full px-2.5 py-1 transition ${sortBy === 'latest' ? 'bg-white text-brand shadow-2xs' : 'text-slate-500'}`}
+                className={`min-h-8 rounded-lg px-2.5 text-[12px] transition ${sortBy === 'latest' ? 'bg-white text-brand shadow-xs' : 'text-slate-600'}`}
               >
                 最新发布
               </button>
               <button
+                type="button"
                 onClick={onSortNearest}
-                className={`rounded-full px-2.5 py-1 transition ${sortBy === 'nearest' ? 'bg-white text-brand shadow-2xs' : 'text-slate-500'}`}
+                className={`min-h-8 rounded-lg px-2.5 text-[12px] transition ${sortBy === 'nearest' ? 'bg-white text-brand shadow-xs' : 'text-slate-600'}`}
               >
                 离我最近
               </button>
@@ -254,22 +255,22 @@ export default function IssueListView({
         )}
 
         {!loading && !error && grouped.length === 0 && (
-          <div className="flex flex-col items-center py-20 text-center">
+          <div className="flex flex-col items-center py-16 text-center">
             <div className="grid h-14 w-14 place-items-center rounded-2xl bg-brand-soft text-brand">
               {kw ? <Search className="h-7 w-7" /> : <MapPin className="h-7 w-7" />}
             </div>
-            <p className="mt-4 text-[16px] font-semibold text-slate-800">{kw ? `没有找到包含「${kw}」的路障记录` : '附近还没有路障记录'}</p>
-            <p className="mt-1 text-[13px] text-slate-500">{kw ? '试试其他城市、路名或分类关键词' : '路过盲道被占或坡道破损时，顺手拍一张'}</p>
+            <p className="mt-4 text-[16px] font-semibold text-ink">{kw ? `没有找到包含「${kw}」的路障记录` : '附近还没有路障记录'}</p>
+            <p className="mt-1 text-[13.5px] text-slate-600">{kw ? '试试其他城市、路名或分类关键词' : '路过盲道被占或坡道破损时，顺手拍一张'}</p>
             {kw ? (
               <button
                 type="button"
                 onClick={() => onQueryChange('')}
-                className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-5 py-2.5 text-[14px] font-semibold text-slate-700"
+                className="mt-5 inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-5 text-[14px] font-semibold text-slate-700"
               >
                 清空搜索条件
               </button>
             ) : (
-              <Link to="/capture" className="mt-5 inline-flex items-center gap-1.5 rounded-full bg-brand px-5 py-2.5 text-[14px] font-semibold text-white shadow-sm shadow-brand/25">
+              <Link to="/capture" className="mt-5 inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-brand px-5 text-[14px] font-semibold text-white">
                 <Camera className="h-4 w-4" />
                 拍下第一条
               </Link>
@@ -284,10 +285,14 @@ export default function IssueListView({
             </div>
           ))}
         </div>
-        {loading && <p role="status" className="py-4 text-center text-sm text-slate-500">正在加载路障…</p>}
-        {error && <p role="alert" className="text-center text-sm text-rose-700">{error}</p>}
+        {loading && <p role="status" className="py-4 text-center text-[13.5px] text-slate-600">正在加载路障…</p>}
+        {error && <p role="alert" className="text-center text-[13.5px] text-rose-700">{error}</p>}
         {!loading && (hasMore || error) && (
-          <button type="button" onClick={onLoadMore} className="w-full rounded-xl bg-white py-3 text-sm font-semibold text-brand ring-1 ring-slate-200">
+          <button
+            type="button"
+            onClick={onLoadMore}
+            className="min-h-11 w-full rounded-xl border border-slate-200 bg-white text-[14px] font-semibold text-brand active:bg-slate-50"
+          >
             {error ? '重新加载' : '加载更多路障'}
           </button>
         )}

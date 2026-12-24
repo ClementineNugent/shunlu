@@ -18,7 +18,39 @@ type RouteSession = {
   origin: RoutePoint;
   destination: RoutePoint;
   raw: RouteCheckResult;
+  savedAt?: number;
 };
+
+const ROUTE_SESSION_KEY = 'shunlu.routeSession';
+const ROUTE_PROFILE_KEY = 'shunlu.routeProfile';
+const ROUTE_SESSION_TTL_MS = 30 * 60 * 1000;
+
+function loadSavedRouteSession(): RouteSession | null {
+  try {
+    const raw = sessionStorage.getItem(ROUTE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as RouteSession;
+    const valid = !!(parsed?.id && parsed?.origin && parsed?.destination && parsed?.raw);
+    const fresh = typeof parsed?.savedAt === 'number' && Date.now() - parsed.savedAt <= ROUTE_SESSION_TTL_MS;
+    if (!valid || !fresh) {
+      sessionStorage.removeItem(ROUTE_SESSION_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function loadSavedProfile(): MobilityProfile {
+  try {
+    const v = sessionStorage.getItem(ROUTE_PROFILE_KEY);
+    if (v === 'all' || v === 'wheelchair' || v === 'blind' || v === 'stroller') return v;
+  } catch {
+    // 忽略隐私模式读取异常
+  }
+  return 'all';
+}
 
 export default function Home() {
   const { config, userGeo, refreshGeo, toast } = useApp();
@@ -38,9 +70,9 @@ export default function Home() {
   const [searchMode, setSearchMode] = useState<'search' | 'route' | null>(null);
   const [focusLabel, setFocusLabel] = useState('');
   const [zoom, setZoom] = useState(15);
-  const [profile, setProfile] = useState<MobilityProfile>('all');
+  const [profile, setProfile] = useState<MobilityProfile>(loadSavedProfile);
   const [routeLoading, setRouteLoading] = useState(false);
-  const [routeSession, setRouteSession] = useState<RouteSession | null>(null);
+  const [routeSession, setRouteSession] = useState<RouteSession | null>(loadSavedRouteSession);
   const routeCtrlRef = useRef<AbortController | null>(null);
   const actionableCtrlRef = useRef<AbortController | null>(null);
   const routeSessionRef = useRef<RouteSession | null>(null);
@@ -109,6 +141,45 @@ export default function Home() {
     return () => ctrl.abort();
   }, [fetchActionable]);
 
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(ROUTE_PROFILE_KEY, profile);
+    } catch {
+      // 忽略存储限制
+    }
+  }, [profile]);
+
+  useEffect(() => {
+    try {
+      if (routeSession) sessionStorage.setItem(ROUTE_SESSION_KEY, JSON.stringify(routeSession));
+      else sessionStorage.removeItem(ROUTE_SESSION_KEY);
+    } catch {
+      // 忽略超出配额异常
+    }
+  }, [routeSession]);
+
+  // 从 sessionStorage 恢复路线后，后台静默重查最新沿途路况（避免从详情页更新状态返回后显示旧快照）
+  useEffect(() => {
+    const restored = routeSessionRef.current;
+    if (!restored) return;
+    const ctrl = new AbortController();
+    api<RouteCheckResult>('/api/route/check', {
+      method: 'POST',
+      signal: ctrl.signal,
+      json: {
+        from: { lat: restored.origin.lat, lng: restored.origin.lng },
+        to: { lat: restored.destination.lat, lng: restored.destination.lng },
+        profile: profileRef.current,
+      },
+    })
+      .then((res) => {
+        if (ctrl.signal.aborted) return;
+        setRouteSession((prev) => (prev && prev.id === restored.id ? { ...prev, raw: res, savedAt: Date.now() } : prev));
+      })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, []);
+
   const checkRoute = useCallback(
     async (origin: RoutePoint, destination: RoutePoint, nextProfile: MobilityProfile) => {
       routeCtrlRef.current?.abort();
@@ -132,6 +203,7 @@ export default function Home() {
           origin,
           destination,
           raw: res,
+          savedAt: Date.now(),
         });
         setSearchMode(null);
         setQuickConfirmOpen(false);
@@ -190,6 +262,7 @@ export default function Home() {
             prev
               ? {
                   ...prev,
+                  savedAt: Date.now(),
                   raw: {
                     ...prev.raw,
                     obstacles: prev.raw.obstacles.map((obs) =>
@@ -384,22 +457,7 @@ export default function Home() {
   if (effectiveView === 'map' && config) {
     return (
       <div className="relative h-full w-full overflow-hidden">
-        <MapView
-          className="h-full w-full"
-          tmapKey={config.tmapKey}
-          center={center ?? DEFAULT_CENTER}
-          zoom={zoom}
-          issues={issues}
-          onViewportChange={setCenter}
-          route={mapRouteOverlay}
-          me={me}
-          onSelect={handleSelectIssue}
-          onSelectCluster={handleSelectCluster}
-        />
-
-        {/* 顶部柔光渐隐遮罩：让状态栏时间/电量图标与浮层卡片在浅色底图上清晰利落 */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-28 bg-gradient-to-b from-white/75 via-white/30 to-transparent" aria-hidden />
-
+        {/* 顶栏搜索与查顺路在 DOM 上先于地图画布，读屏用户打开首页即可直达「查顺路」与筛选 */}
         {!searchMode && (
           <div className="safe-top pointer-events-none absolute inset-x-0 top-0 z-20 px-3.5 [--st-pad:0.5rem]">
             <MapTopBar
@@ -427,8 +485,25 @@ export default function Home() {
           </div>
         )}
 
+        <MapView
+          className="h-full w-full"
+          tmapKey={config.tmapKey}
+          center={center ?? DEFAULT_CENTER}
+          zoom={zoom}
+          issues={issues}
+          onViewportChange={setCenter}
+          onFallbackToList={() => setView('list')}
+          route={mapRouteOverlay}
+          me={me}
+          onSelect={handleSelectIssue}
+          onSelectCluster={handleSelectCluster}
+        />
+
+        {/* 顶部柔光渐隐遮罩：让状态栏时间/电量图标与浮层卡片在浅色底图上清晰利落 */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-28 bg-gradient-to-b from-white/75 via-white/30 to-transparent" aria-hidden />
+
         {error && !searchMode && (
-          <button onClick={loadMore} className="absolute inset-x-6 top-36 z-20 rounded-xl bg-white p-3 text-sm text-rose-700 shadow-md">
+          <button onClick={loadMore} className="absolute inset-x-6 top-36 z-20 min-h-11 rounded-xl border border-rose-200 bg-white px-4 py-2.5 text-[13.5px] font-medium text-rose-700 shadow-sm">
             {error}，点此重试
           </button>
         )}

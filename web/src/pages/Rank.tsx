@@ -1,6 +1,8 @@
-import { Building2, ChevronRight, Sparkles, Users } from 'lucide-react';
+import { Building2, ChevronDown, ChevronLeft, ChevronRight, Globe, MapPin, UserCheck, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { appHomePath } from '../App';
+import CityPickerModal from '../components/report/CityPickerModal';
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 
@@ -10,20 +12,27 @@ type Data = {
 };
 
 export default function Rank() {
-  const { toast, loggedIn, isGuest, openAuth } = useApp();
+  const nav = useNavigate();
+  const { toast, loggedIn, isGuest, openAuth, userGeo, refreshGeo } = useApp();
   const [tab, setTab] = useState<'users' | 'cities'>('users');
   const [city, setCity] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [data, setData] = useState<Data | null>(null);
+  const [loading, setLoading] = useState(true);
   const [guestPoints, setGuestPoints] = useState<number | null>(null);
 
   useEffect(() => {
     const ctrl = new AbortController();
+    setLoading(true);
     api<Data>(`/api/leaderboard${city ? `?city=${encodeURIComponent(city)}` : ''}`, { signal: ctrl.signal })
       .then((d) => {
         if (!ctrl.signal.aborted) setData(d);
       })
       .catch((e) => {
         if (!ctrl.signal.aborted) toast(e.message);
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
       });
     return () => ctrl.abort();
   }, [city, isGuest, toast]);
@@ -44,33 +53,59 @@ export default function Rank() {
     }
   }, [loggedIn, isGuest]);
 
+  const pickerCities = (data?.cities || []).map((c) => ({ city: c.city, issues: c.issues }));
+
   return (
     <div className="min-h-full bg-surface pb-10">
-      <header className="safe-top sticky top-0 z-10 border-b border-slate-200/70 bg-white/95 px-4 pb-3 backdrop-blur-md [--st-pad:0.75rem]">
-        <h1 className="text-[20px] font-bold tracking-tight text-slate-900">排行榜</h1>
-        <div className="relative mt-3 grid grid-cols-2 rounded-xl bg-slate-100 p-1" role="tablist">
+      <header className="safe-top sticky top-0 z-10 border-b border-slate-200 bg-white/98 px-3 pb-3 backdrop-blur-sm [--st-pad:0.5rem]">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => ((window.history.state?.idx ?? 0) > 0 ? nav(-1) : nav(appHomePath()))}
+            className="grid h-11 w-11 place-items-center rounded-full text-ink active:bg-slate-100"
+            aria-label="返回"
+          >
+            <ChevronLeft className="h-6 w-6" />
+          </button>
+          <h1 className="text-[18px] font-bold tracking-tight text-ink">排行榜</h1>
+          {tab === 'users' && (
+            <button
+              type="button"
+              onClick={() => setPickerOpen(true)}
+              className="ml-auto inline-flex min-h-10 items-center gap-1 rounded-xl border border-slate-200 bg-surface px-3 text-[12.5px] font-semibold text-ink active:bg-slate-100"
+            >
+              {city ? <MapPin className="h-3.5 w-3.5 text-brand" /> : <Globe className="h-3.5 w-3.5 text-brand" />}
+              <span className="max-w-[96px] truncate">{city || '全国排行'}</span>
+              <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+            </button>
+          )}
+        </div>
+
+        <div className="relative mx-1 mt-2 grid grid-cols-2 rounded-xl bg-slate-100 p-1" role="tablist">
           <span
             aria-hidden
             className="pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-lg bg-white shadow-xs transition-transform duration-200 ease-out"
             style={{ transform: tab === 'users' ? 'translateX(0%)' : 'translateX(100%)' }}
           />
           <button
+            type="button"
             role="tab"
             aria-selected={tab === 'users'}
             onClick={() => setTab('users')}
-            className={`relative z-10 inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-[14px] font-medium transition-colors duration-200 ${
-              tab === 'users' ? 'text-brand' : 'text-slate-500'
+            className={`relative z-10 inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg text-[14px] font-semibold transition-colors ${
+              tab === 'users' ? 'text-brand' : 'text-slate-600'
             }`}
           >
             <Users className="h-4 w-4" />
             体检官
           </button>
           <button
+            type="button"
             role="tab"
             aria-selected={tab === 'cities'}
             onClick={() => setTab('cities')}
-            className={`relative z-10 inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-[14px] font-medium transition-colors duration-200 ${
-              tab === 'cities' ? 'text-brand' : 'text-slate-500'
+            className={`relative z-10 inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg text-[14px] font-semibold transition-colors ${
+              tab === 'cities' ? 'text-brand' : 'text-slate-600'
             }`}
           >
             <Building2 className="h-4 w-4" />
@@ -79,77 +114,99 @@ export default function Rank() {
         </div>
       </header>
 
-      <div className="p-4">
-        {tab === 'users' && (
-          <>
-            {loggedIn && isGuest && (
-              <div className="mb-3 flex items-center gap-3 rounded-2xl border border-brand/20 bg-brand-soft/60 px-3.5 py-3">
-                <Sparkles className="h-5 w-5 shrink-0 text-brand" />
-                <div className="min-w-0 flex-1 text-[12px] leading-relaxed text-slate-700">
-                  <p className="font-semibold text-slate-900">访客暂不计入体检官排行榜</p>
-                  <p>当前已累计 {guestPoints ?? 0} 分，设个昵称即可入榜并永久保存勋章。</p>
-                </div>
-                <button
-                  onClick={() => openAuth('upgrade')}
-                  className="shrink-0 rounded-xl bg-brand px-3 py-1.5 text-[12px] font-semibold text-white shadow-xs active:bg-brand-dark"
-                >
-                  去入榜
-                </button>
-              </div>
-            )}
-            {data && data.cities.length > 0 && (
-              <select
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                className="mb-3 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-[14px] text-slate-700 outline-none focus:border-brand"
-                aria-label="按城市筛选"
-              >
-                <option value="">全国排行</option>
-                {data.cities.map((c) => (
-                  <option key={c.city} value={c.city}>
-                    {c.city}
-                  </option>
-                ))}
-              </select>
-            )}
-            <ol className="space-y-2">
-              {data?.users.map((u, i) => (
-                <li key={u.id} className="flex items-center gap-3 rounded-2xl border border-slate-200/70 bg-white px-3.5 py-3 shadow-xs">
-                  <RankNum idx={i} />
-                  <span className="flex-1 truncate text-[15px] font-semibold text-slate-900">{u.nickname}</span>
-                  <span className="shrink-0 whitespace-nowrap text-[12px] text-slate-500">
-                    {u.issues > 0 && (u.handled ?? 0) > 0
-                      ? `${u.issues} 标记 · ${u.handled} 处理`
-                      : (u.handled ?? 0) > 0
-                        ? `${u.handled} 处处理`
-                        : `${u.issues} 处标记`}
-                  </span>
-                  <span className="w-16 shrink-0 whitespace-nowrap text-right text-[15px] font-bold text-brand">{u.points} 分</span>
-                </li>
-              ))}
-              {data && data.users.length === 0 && <p className="py-16 text-center text-[14px] text-slate-400">还没有人上榜，去随手拍下第一条吧</p>}
-            </ol>
-          </>
+      <div className="space-y-3 p-4">
+        {tab === 'users' && loggedIn && isGuest && (
+          <div className="flex items-center gap-3 rounded-2xl border border-brand/25 bg-white px-4 py-3">
+            <UserCheck className="h-5 w-5 shrink-0 text-brand" />
+            <div className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-slate-700">
+              <p className="font-semibold text-ink">访客暂不计入体检官排行榜</p>
+              <p className="tabular-nums">当前已累计 {guestPoints ?? 0} 分，设个昵称即可入榜并永久保存勋章。</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => openAuth('upgrade')}
+              className="min-h-10 shrink-0 rounded-xl bg-brand px-3.5 text-[12.5px] font-semibold text-white active:bg-brand-dark"
+            >
+              去入榜
+            </button>
+          </div>
         )}
 
-        {tab === 'cities' && (
-          <ol className="space-y-2">
-            {data?.cities.map((c, i) => (
-              <li key={c.city}>
-                <Link to={`/report?city=${encodeURIComponent(c.city)}`} className="flex items-center gap-3 rounded-2xl border border-slate-200/70 bg-white px-3.5 py-3 shadow-xs active:bg-slate-50">
+        {loading && !data ? (
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white divide-y divide-slate-100" aria-busy="true" aria-label="正在加载排行榜">
+            {[0, 1, 2, 3, 4].map((n) => (
+              <div key={n} className="flex items-center gap-3 px-4 py-3.5">
+                <div className="h-7 w-7 rounded-full bg-slate-100" />
+                <div className="h-4 w-28 rounded bg-slate-100" />
+                <div className="ml-auto h-4 w-16 rounded bg-slate-100" />
+              </div>
+            ))}
+          </div>
+        ) : tab === 'users' ? (
+          data && data.users.length > 0 ? (
+            <ol className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white tabular-nums">
+              {data.users.map((u, i) => (
+                <li key={u.id} className="flex items-center gap-3 px-4 py-3.5">
                   <RankNum idx={i} />
-                  <span className="flex-1 text-[15px] font-semibold text-slate-900">{c.city}</span>
-                  <span className="text-[12px] text-slate-500">
-                    {c.issues} 问题 · {c.fixed} 已改 · {c.users} 人
-                  </span>
-                  <ChevronRight className="h-4 w-4 text-slate-400" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[15px] font-semibold text-ink">{u.nickname}</p>
+                    <p className="mt-0.5 text-[12px] text-slate-600">
+                      {u.issues > 0 && (u.handled ?? 0) > 0
+                        ? `${u.issues} 处标记 · ${u.handled} 处处理`
+                        : (u.handled ?? 0) > 0
+                          ? `${u.handled} 处处理`
+                          : `${u.issues} 处标记`}
+                    </p>
+                  </div>
+                  <span className="shrink-0 whitespace-nowrap text-right text-[15px] font-bold text-brand">{u.points} 分</span>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="rounded-2xl border border-slate-200 bg-white py-14 text-center text-[14px] text-slate-600">
+              还没有人上榜，去随手拍下第一条吧
+            </p>
+          )
+        ) : data && data.cities.length > 0 ? (
+          <ol className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white tabular-nums">
+            {data.cities.map((c, i) => (
+              <li key={c.city}>
+                <Link
+                  to={`/report?city=${encodeURIComponent(c.city)}`}
+                  className="flex min-h-14 items-center gap-3 px-4 py-3 active:bg-slate-50"
+                >
+                  <RankNum idx={i} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[15px] font-semibold text-ink">{c.city}</p>
+                    <p className="mt-0.5 text-[12px] text-slate-600">
+                      {c.issues} 处问题 · {c.fixed} 处已整改 · {c.users} 人参与
+                    </p>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
                 </Link>
               </li>
             ))}
-            {data && data.cities.length === 0 && <p className="py-16 text-center text-[14px] text-slate-400">暂无城市数据</p>}
           </ol>
+        ) : (
+          <p className="rounded-2xl border border-slate-200 bg-white py-14 text-center text-[14px] text-slate-600">暂无城市数据</p>
         )}
       </div>
+
+      {pickerOpen && (
+        <CityPickerModal
+          title="按城市筛选排行"
+          allLabel="全国排行"
+          activeCity={city}
+          userCity={userGeo?.city}
+          dataCities={pickerCities}
+          onLocateCity={async () => (await refreshGeo(false))?.city || null}
+          onSelect={(next) => {
+            setCity(next);
+            setPickerOpen(false);
+          }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
     </div>
   );
 }
@@ -157,11 +214,11 @@ export default function Rank() {
 function RankNum({ idx }: { idx: number }) {
   const cls =
     idx === 0
-      ? 'bg-amber-100 text-amber-700'
+      ? 'bg-amber-100 text-amber-900'
       : idx === 1
-        ? 'bg-slate-200 text-slate-700'
+        ? 'bg-slate-200 text-slate-800'
         : idx === 2
-          ? 'bg-orange-100 text-orange-700'
-          : 'bg-slate-50 text-slate-400';
-  return <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-[13px] font-bold ${cls}`}>{idx + 1}</span>;
+          ? 'bg-orange-100 text-orange-900'
+          : 'bg-slate-100 text-slate-700';
+  return <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-[13px] font-bold tabular-nums ${cls}`}>{idx + 1}</span>;
 }
