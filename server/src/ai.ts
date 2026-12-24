@@ -173,9 +173,13 @@ export async function moderateRecheckImage(aiCanvasJpeg: Buffer): Promise<{ acce
   }
 }
 
+export const MAX_PRIVACY_BOXES = 64;
+
 function parsePrivacyBoxes(raw: unknown): PrivacyBox[] {
   if (!Array.isArray(raw)) return [];
+  // 模型输出不可信：无上限时异常超长数组会让 pixelate 对每个框并发跑 sharp 打码，放大内存/CPU
   return raw
+    .slice(0, MAX_PRIVACY_BOXES)
     .filter((b: any) => Array.isArray(b?.bbox) && b.bbox.length === 4)
     .map((b: any) => ({ type: b.type === 'plate' ? 'plate' : 'face', bbox: b.bbox.map(Number) as [number, number, number, number] }));
 }
