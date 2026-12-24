@@ -11,9 +11,12 @@ export type PrivacyBox = { type: 'face' | 'plate'; bbox: [number, number, number
 
 export const AI_CANVAS = 1000;
 
+/** 解码像素上限（约 8000x8000）：12MB 压缩图可解出上亿像素（解压炸弹），须在解码前拒绝 */
+export const MAX_INPUT_PIXELS = 64_000_000;
+
 /** 规范化：按 EXIF 旋转、去掉元数据（含 GPS）、限制尺寸 */
 export async function normalize(input: Buffer): Promise<{ buf: Buffer; width: number; height: number }> {
-  const { data, info } = await sharp(input, { failOn: 'none' })
+  const { data, info } = await sharp(input, { failOn: 'none', limitInputPixels: MAX_INPUT_PIXELS })
     .rotate()
     .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality: 82, mozjpeg: true })
@@ -115,7 +118,7 @@ export async function pixelate(buf: Buffer, regions: PixelRegion[], fixedBlock?:
 }
 
 export async function readImageSize(buf: Buffer): Promise<{ width: number; height: number }> {
-  const meta = await sharp(buf).metadata();
+  const meta = await sharp(buf, { limitInputPixels: MAX_INPUT_PIXELS }).metadata();
   return { width: meta.width || 0, height: meta.height || 0 };
 }
 

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import sharp from 'sharp';
+import { MAX_PRIVACY_BOXES, parseAnalyzeResponse } from './ai.js';
+import { MAX_INPUT_PIXELS, normalize } from './image.js';
 import { TtlLruCache } from './lib/cache.js';
 import { decideHandleAction, decideRecheckOutcome, isPassabilityFresh, scoreActionableIssue } from './lib/recheck.js';
 import {
@@ -588,5 +591,37 @@ describe('issue handling & live passability policy', () => {
     });
     assert.equal(repeatReported.accepted, true);
     assert.equal(repeatReported.message.includes('+5'), false, '同点位重复反映不得虚报 +5 分');
+  });
+});
+
+
+describe('image pipeline resource limits', () => {
+  it('rejects decompression-bomb images above the pixel limit before decoding', async () => {
+    // 9000x9000 = 81MP > 64MP 上限，纯色 PNG 压缩后远小于 12MB 上传限制
+    const bomb = await sharp({
+      create: { width: 9000, height: 9000, channels: 3, background: { r: 200, g: 200, b: 200 } },
+    })
+      .png({ compressionLevel: 9 })
+      .toBuffer();
+    assert.ok(bomb.length < 12 * 1024 * 1024);
+    assert.ok(9000 * 9000 > MAX_INPUT_PIXELS);
+    await assert.rejects(() => normalize(bomb), /pixel limit/i);
+  });
+
+  it('still normalizes ordinary phone-sized photos', async () => {
+    const photo = await sharp({
+      create: { width: 4000, height: 3000, channels: 3, background: { r: 120, g: 160, b: 90 } },
+    })
+      .jpeg()
+      .toBuffer();
+    const out = await normalize(photo);
+    assert.equal(out.width, 1600);
+    assert.equal(out.height, 1200);
+  });
+
+  it('caps AI privacy_boxes so pixelate fan-out stays bounded', () => {
+    const boxes = Array.from({ length: 5000 }, () => ({ type: 'face', bbox: [0, 0, 10, 10] }));
+    const parsed = parseAnalyzeResponse({ accept: true, privacy_boxes: boxes });
+    assert.equal(parsed.privacy_boxes.length, MAX_PRIVACY_BOXES);
   });
 });
