@@ -181,7 +181,7 @@ export default function ReportPoster({ title, reportUrl, score, grade, gradeColo
         ctx.fillStyle = '#f1f5f9';
         roundRect(ctx, barX, ry - 18, barW, 20, 10);
         ctx.fill();
-        ctx.fillStyle = '#1677ff';
+        ctx.fillStyle = '#0e5fd8';
         roundRect(ctx, barX, ry - 18, Math.max(20, (item.n / maxCat) * barW), 20, 10);
         ctx.fill();
         ctx.fillStyle = '#0f172a';
@@ -209,10 +209,10 @@ export default function ReportPoster({ title, reportUrl, score, grade, gradeColo
       }
       ty += 16;
       sugLines.forEach((lines, idx) => {
-        ctx.fillStyle = '#eef5ff';
+        ctx.fillStyle = '#eaf2ff';
         roundRect(ctx, 72, ty - 26, 42, 34, 10);
         ctx.fill();
-        ctx.fillStyle = '#1677ff';
+        ctx.fillStyle = '#0e5fd8';
         ctx.font = `bold 22px ${font}`;
         ctx.textAlign = 'center';
         ctx.fillText(`0${idx + 1}`, 93, ty - 2);
@@ -265,7 +265,7 @@ export default function ReportPoster({ title, reportUrl, score, grade, gradeColo
       <button
         type="button"
         onClick={onClose}
-        className="fixed right-4 z-10 grid h-10 w-10 place-items-center rounded-full bg-white/20 text-white active:bg-white/30"
+        className="fixed right-4 z-10 grid h-11 w-11 place-items-center rounded-full bg-white/20 text-white active:bg-white/30"
         style={{ top: 'calc(var(--sat, 0px) + 12px)' }}
         aria-label="关闭"
       >

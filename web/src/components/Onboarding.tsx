@@ -1,4 +1,4 @@
-import { Compass, Lock, ShieldCheck, Sparkles, User, X } from 'lucide-react';
+import { Compass, Lock, ShieldCheck, User, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useApp, type AuthModalMode } from '../lib/store';
 import { useModalDismiss } from '../lib/useModalDismiss';
@@ -91,14 +91,14 @@ export default function Onboarding() {
               </p>
             </div>
           </div>
-          <button type="button" onClick={closeAuth} className="grid h-8 w-8 place-items-center rounded-full bg-slate-100 text-slate-500" aria-label="关闭">
-            <X className="h-4 w-4" />
+          <button type="button" onClick={closeAuth} className="-mr-2 grid h-11 w-11 place-items-center rounded-full text-slate-600 hover:bg-slate-100" aria-label="关闭">
+            <X className="h-5 w-5" />
           </button>
         </div>
 
         {isUpgrade ? (
           <div className="mb-4 flex items-start gap-2 rounded-xl border border-brand/20 bg-brand-soft/60 px-3.5 py-2.5 text-[12px] leading-relaxed text-slate-700">
-            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
             <p>设置昵称和密码后，当前访客的标记、积分与复查记录将全部保留并立即参与排行。</p>
           </div>
         ) : (
@@ -202,7 +202,7 @@ export default function Onboarding() {
           </button>
         )}
 
-        <p className="mt-3 flex items-center justify-center gap-1 text-[12px] text-slate-400">
+        <p className="mt-3 flex items-center justify-center gap-1 text-[12px] text-slate-600">
           <ShieldCheck className="h-3.5 w-3.5 text-brand" />
           {isUpgrade ? '密码经加密哈希存储，升级后可在任意设备找回记录' : '游客可直接体验 AI 识别、自动打码与 12345 文本，暂不计入排行榜'}
         </p>

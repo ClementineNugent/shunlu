@@ -61,11 +61,17 @@ function ToastHost() {
       toastListeners.delete(setMsg);
     };
   }, []);
+  function dismiss() {
+    window.clearTimeout(toastTimer);
+    for (const fn of toastListeners) fn('');
+  }
   return (
     <div
       role="status"
       aria-live="polite"
-      className={`pointer-events-none fixed left-1/2 top-12 z-[1100] w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 break-words rounded-2xl bg-slate-900/92 px-4 py-2.5 text-center text-[13.5px] font-medium leading-snug text-white shadow-lg backdrop-blur-md transition-opacity ${msg ? 'opacity-100' : 'opacity-0'}`}
+      onClick={msg ? dismiss : undefined}
+      style={{ top: 'calc(var(--sat, 0px) + 4rem)' }}
+      className={`fixed left-1/2 z-[1100] w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 break-words rounded-xl bg-ink/95 px-4 py-2.5 text-center text-[13.5px] font-medium leading-snug text-white shadow-lg transition-opacity ${msg ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'}`}
     >
       {msg}
     </div>

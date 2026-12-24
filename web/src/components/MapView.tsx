@@ -1,5 +1,6 @@
+import { List, MapPinOff, RotateCcw } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
-import { isPassFresh, STATUS_COLOR, type Issue } from '../lib/api';
+import { isPassFresh, STATUS_COLOR, type Issue, type IssueStatus } from '../lib/api';
 import type { RouteObstacle } from '../lib/route';
 import { clusterSvg, meDotSvg, pinSvg, routeEndpointSvg, routeObstacleSvg } from './map/mapMarkers';
 
@@ -25,14 +26,43 @@ export function loadTMap(key: string): Promise<any> {
     loader = new Promise((resolve, reject) => {
       const s = document.createElement('script');
       s.src = `https://map.qq.com/api/gljs?v=1.exp&key=${encodeURIComponent(key)}`;
-      s.onload = () => (window.TMap ? resolve(window.TMap) : reject(new Error('地图加载失败')));
+      s.onload = () => {
+        if (window.TMap) {
+          resolve(window.TMap);
+        } else {
+          loader = null;
+          s.remove();
+          reject(new Error('地图引擎未能正常初始化，请重试'));
+        }
+      };
       s.onerror = () => {
         loader = null;
-        reject(new Error('地图加载失败，请检查网络'));
+        s.remove();
+        reject(new Error('地图加载失败，请检查网络连接'));
       };
       document.head.appendChild(s);
     });
   return loader;
+}
+
+function formatMapError(err: unknown): { title: string; detail: string } {
+  const msg = (err instanceof Error ? err.message : String(err || '')).trim();
+  if (/webgl|getcontext|iswebgl2|cannot set properties of null/i.test(msg)) {
+    return {
+      title: '当前设备暂不支持交互地图渲染',
+      detail: '浏览器未开启 WebGL 图形加速，仍可切换至列表视图正常查看附近路障与沿途排查。',
+    };
+  }
+  if (/网络|加载失败|初始化/.test(msg)) {
+    return {
+      title: '地图加载受阻',
+      detail: msg,
+    };
+  }
+  return {
+    title: '交互地图暂时不可用',
+    detail: '你可以重试加载，或直接切换至列表视图查看所有路障记录。',
+  };
 }
 
 // 标记颜色表达当前通行提醒，工单状态仍由详情和时间线单独呈现。
@@ -60,6 +90,8 @@ type Props = {
   onCenterChange?: (c: { lat: number; lng: number }) => void;
   /** 浏览地图时更新附近记录，保留标记聚合和路线图层。 */
   onViewportChange?: (c: { lat: number; lng: number }) => void;
+  /** 地图不可用时（如设备无 WebGL）一键切回列表视图 */
+  onFallbackToList?: () => void;
   me?: { lat: number; lng: number } | null;
   className?: string;
 };
@@ -76,6 +108,7 @@ function MapViewInner({
   onSelectCluster,
   onCenterChange,
   onViewportChange,
+  onFallbackToList,
   me,
   className,
 }: Props) {
@@ -93,7 +126,8 @@ function MapViewInner({
   const routeObsRef = useRef<any>(null);
   const routeObsStylesRef = useRef<Record<string, any>>({});
   const fittedRouteIdRef = useRef<string>('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ title: string; detail: string } | null>(null);
+  const [retrySeq, setRetrySeq] = useState(0);
   const cbRef = useRef({ onSelect, onSelectCluster, onCenterChange, onViewportChange });
   cbRef.current = { onSelect, onSelectCluster, onCenterChange, onViewportChange };
   const latestRef = useRef({ center, zoom, issues, me, route });
@@ -325,6 +359,7 @@ function MapViewInner({
   useEffect(() => {
     let destroyed = false;
     let centerTimer = 0;
+    setError(null);
     loadTMap(tmapKey)
       .then((TMap) => {
         if (destroyed || !el.current) return;
@@ -339,7 +374,7 @@ function MapViewInner({
 
         const styles: Record<string, any> = {};
         for (const [k, c] of Object.entries(STATUS_COLOR)) {
-          styles[k] = new TMap.MarkerStyle({ width: 30, height: 38, src: pinSvg(c), anchor: { x: 15, y: 38 } });
+          styles[k] = new TMap.MarkerStyle({ width: 32, height: 40, src: pinSvg(c, k as IssueStatus), anchor: { x: 16, y: 40 } });
         }
         markersRef.current = new TMap.MultiMarker({ map, zIndex: 2, styles, geometries: [] });
         markersRef.current.on('click', (e: any) => {
@@ -371,8 +406,8 @@ function MapViewInner({
             map,
             zIndex: 4,
             styles: {
-              smooth: new TMap.PolylineStyle({ color: '#10b981', width: 7, borderWidth: 2, borderColor: '#ffffff', lineCap: 'round' }),
-              alert: new TMap.PolylineStyle({ color: '#1677ff', width: 7, borderWidth: 2, borderColor: '#ffffff', lineCap: 'round' }),
+              smooth: new TMap.PolylineStyle({ color: '#047857', width: 7, borderWidth: 2, borderColor: '#ffffff', lineCap: 'round' }),
+              alert: new TMap.PolylineStyle({ color: '#0e5fd8', width: 7, borderWidth: 2, borderColor: '#ffffff', lineCap: 'round' }),
             },
             geometries: [],
           });
@@ -420,7 +455,9 @@ function MapViewInner({
         setMe();
         syncRoute();
       })
-      .catch((e) => setError(e.message));
+      .catch((e) => {
+        if (!destroyed) setError(formatMapError(e));
+      });
 
     return () => {
       destroyed = true;
@@ -443,11 +480,15 @@ function MapViewInner({
       markersRef.current = null;
       meRef.current?.setMap?.(null);
       meRef.current = null;
-      mapRef.current?.destroy();
+      try {
+        mapRef.current?.destroy?.();
+      } catch {
+        // 忽略未完全初始化地图实例的销毁异常
+      }
       mapRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tmapKey]);
+  }, [tmapKey, retrySeq]);
 
   useEffect(() => {
     setMarkers();
@@ -474,15 +515,46 @@ function MapViewInner({
   }, [zoom]);
 
   return (
-    <div className={`relative isolate z-0 overflow-hidden ${className || ''}`}>
-      <div ref={el} className="absolute inset-0" aria-label="问题地图" role="application" />
-      {onCenterChange && (
+    <div className={`relative isolate z-0 overflow-hidden bg-surface ${className || ''}`}>
+      <div ref={el} className="absolute inset-0" aria-label="无障碍问题交互地图" role="region" />
+      {onCenterChange && !error && (
         <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-full" aria-hidden>
-          <img src={pinSvg('#1677ff')} width={36} height={46} alt="" />
+          <img src={pinSvg('#0e5fd8')} width={36} height={46} alt="" />
         </div>
       )}
       {error && (
-        <div className="absolute inset-0 grid place-items-center bg-white/90 p-6 text-center text-[15px] text-gray-600">{error}</div>
+        <div
+          role="alert"
+          className="absolute inset-0 z-10 flex items-center justify-center bg-surface/96 px-6 py-24 text-center"
+        >
+          <div className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="mx-auto grid h-11 w-11 place-items-center rounded-xl bg-brand-soft text-brand">
+              <MapPinOff className="h-5 w-5" />
+            </div>
+            <p className="mt-3 text-[15px] font-bold text-ink">{error.title}</p>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-slate-600">{error.detail}</p>
+            <div className="mt-4 flex flex-col gap-2">
+              {onFallbackToList && (
+                <button
+                  type="button"
+                  onClick={onFallbackToList}
+                  className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-brand px-4 text-[14px] font-semibold text-white active:bg-brand-dark"
+                >
+                  <List className="h-4 w-4" />
+                  切换到列表视图
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setRetrySeq((n) => n + 1)}
+                className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100"
+              >
+                <RotateCcw className="h-4 w-4" />
+                重试加载地图
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

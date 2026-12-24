@@ -48,10 +48,10 @@ export default function DuplicateAlertSheet({ items, confirmingId, onConfirmExis
           <button
             type="button"
             onClick={onClose}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-500"
+            className="-mr-2 -mt-1 grid h-11 w-11 shrink-0 place-items-center rounded-full text-slate-600 hover:bg-slate-100"
             aria-label="关闭提醒"
           >
-            <X className="h-4 w-4" />
+            <X className="h-5 w-5" />
           </button>
         </div>
 
@@ -70,19 +70,19 @@ export default function DuplicateAlertSheet({ items, confirmingId, onConfirmExis
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                      <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[12px] font-semibold tabular-nums text-amber-900">
                         <MapPin className="h-3 w-3" />
                         距此 {Math.max(1, item.distanceMeters)} 米
                       </span>
                       {item.sameCategory && (
-                        <span className="rounded-full bg-brand-soft px-2 py-0.5 text-[10.5px] font-semibold text-brand">同类问题</span>
+                        <span className="rounded-full bg-brand-soft px-2 py-0.5 text-[12px] font-semibold text-brand">同类问题</span>
                       )}
                       <StatusBadge status={item.status} />
                     </div>
-                    <h3 className="mt-1 truncate text-[14.5px] font-semibold text-slate-900">{item.title}</h3>
-                    <p className="mt-0.5 flex items-center gap-2 text-[11.5px] text-slate-500">
+                    <h3 className="mt-1 truncate text-[14.5px] font-semibold text-ink">{item.title}</h3>
+                    <p className="mt-0.5 flex items-center gap-2 text-[12px] tabular-nums text-slate-600">
                       <span className="inline-flex items-center gap-1">
-                        <Users className="h-3 w-3 text-slate-400" />
+                        <Users className="h-3.5 w-3.5 text-slate-500" />
                         {item.confirmCount} 人也遇到
                       </span>
                       <span>·</span>

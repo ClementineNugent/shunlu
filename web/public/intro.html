@@ -61,7 +61,7 @@
 .sl-side__label { font-size: 12px; color: #5d6268; height: 24px; margin-top: 8px; }
 .sl-main { padding: 16px 18px; padding-right: var(--ly-cut-room); display: grid; align-content: start; gap: 12px; min-width: 0; }
 .sl-main__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.sl-main__head h4 { font: 600 15px/1.2 var(--font-text); margin: 0; color: #111318; }
+.sl-main__head .sl-main__title { font: 600 15px/1.2 var(--font-text); margin: 0; color: #111318; }
 .sl-btn { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 7px; background: #111318; color: #fff; font-size: 12px; font-weight: 500; }
 .sl-tabs { display: flex; gap: 4px; font-size: 12px; }
 .sl-tabs span { padding: 4px 10px; border-radius: 99px; color: #4d5257; }
@@ -78,7 +78,7 @@
 .sl-card { background: #fff; color: #111318; border-radius: 12px; padding: 14px 16px; font: 400 13px/1.4 var(--font-text); text-align: left;
            box-shadow: 0 0 0 1px rgb(0 0 0 / .07), 0 18px 44px -20px rgb(0 0 0 / .42); }
 .sl-card__row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
-.sl-card__row h5 { margin: 0; font: 600 14px/1.3 var(--font-text); color: #111318; }
+.sl-card__row .sl-card__title { margin: 0; font: 600 14px/1.3 var(--font-text); color: #111318; }
 .sl-note__line { display: flex; align-items: center; gap: 10px; padding: 7px 0; font-size: 13px; color: #3d4247; border-top: 1px solid rgb(0 0 0 / .06); }
 .sl-note__line:first-of-type { border-top: 0; }
 .sl-note__line i { width: 18px; height: 18px; border-radius: 50%; flex: none; display: grid; place-items: center; background: #e7f4ec; color: #17673f; font-style: normal; font-size: 12px; font-weight: 700; }
@@ -103,6 +103,7 @@
             background: radial-gradient(70% 60% at 18% 12%, color-mix(in oklab, var(--ground-surface) 80%, white), transparent 70%), var(--ground-bg); }
 .sc-frame::before { display: none; }
 .sc-frame > .ui { width: 100%; max-width: 440px; margin-inline: auto; }
+.ui-note__title time { color: #526071 !important; }
 @media (max-width: 1023px) { .sc-frame { min-height: 0; } }
 @media (max-width: 639px) { .sc-frame { padding: var(--s-4); gap: var(--s-4); } }
 
@@ -203,7 +204,7 @@
                 <span class="sl-side__label">筛选项</span><span><i></i>盲道被占</span><span><i></i>坡道破损</span>
               </div>
               <div class="sl-main">
-                <div class="sl-main__head"><h4>长春市记录</h4><span class="sl-btn">示例图试玩</span></div>
+                <div class="sl-main__head"><p class="sl-main__title">长春市记录</p><span class="sl-btn">示例图试玩</span></div>
                 <div class="sl-tabs"><span class="is-on" id="intro-tab-all">全部 12</span><span>待反映</span><span id="intro-tab-fixed">已整改 3</span></div>
                 <div class="sl-rows">
                   <div class="sl-row"><img src="/screenshots/thumb-barrier.webp" width="96" height="96" alt=""><div><b>盲道砖大面积碎裂中断</b><small>朝阳区前进大街 · 盲道断头或损坏</small></div><span class="sl-chip">已整改</span></div>
@@ -216,7 +217,7 @@
             </div>
           </div>
           <div class="ly-piece ly-piece--note sl-card" aria-hidden="true">
-            <div class="sl-card__row"><h5>qwen3-vl-plus 识别完成</h5><span class="sl-chip">已脱敏</span></div>
+            <div class="sl-card__row"><p class="sl-card__title">qwen3-vl-plus 识别完成</p><span class="sl-chip">已脱敏</span></div>
             <div class="sl-note__line"><i class="warn">!</i><span><b>盲道被占用</b> · 隐患高 · 50m 无重复</span></div>
             <div class="sl-note__line"><i>✓</i><span>已清除 EXIF 并打码 <b>2 处</b>人脸车牌</span></div>
             <div class="sl-note__line"><i>✓</i><span>生成 <b>12345 / 12315</b> 规范反映文本</span></div>
@@ -519,7 +520,6 @@
       </div>
       <div class="footer__legal">
         <span>&copy; 2026 顺路 &nbsp; <a href="/privacy.html">隐私说明</a> &nbsp; <a href="https://github.com/baijl9924/shunlu/blob/main/LICENSE" target="_blank" rel="noreferrer">MIT 协议</a></span>
-        <div class="socials"></div>
         <span class="credits">地图数据由腾讯位置服务与 OpenStreetMap 提供</span>
       </div>
     </div>

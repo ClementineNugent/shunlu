@@ -25,7 +25,7 @@ export const isAppEntryHost = () => Capacitor.isNativePlatform() || window.locat
 export const appHomePath = () => (isAppEntryHost() ? '/' : '/app');
 
 const PageFallback = (
-  <div className="safe-top grid min-h-[50vh] place-items-center text-[14px] text-slate-400">加载中…</div>
+  <div className="safe-top grid min-h-[50vh] place-items-center text-[14px] text-slate-600">加载中…</div>
 );
 
 export default function App() {
