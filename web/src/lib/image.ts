@@ -94,19 +94,51 @@ export async function readPhotoGps(file: Blob): Promise<{ lat: number; lng: numb
   }
 }
 
-/** 前端压缩：长边不超过 maxSize，输出 JPEG，减少上传流量 */
+/**
+ * 前端压缩：长边不超过 maxSize，输出 JPEG，减少上传流量并剥离 EXIF。
+ * 旧版 WebView 可能没有 createImageBitmap（直接调用会同步抛 TypeError，
+ * .catch 接不住），此时回退到 Image 解码；两种方式都失败时明确报错，
+ * 绝不把带 EXIF/GPS 的原图当作 photo.jpg 上传。
+ */
 export async function compressImage(file: Blob, maxSize = 1600, quality = 0.85): Promise<Blob> {
-  const bitmap = await createImageBitmap(file).catch(() => null);
-  if (!bitmap) return file;
-  const scale = Math.min(1, maxSize / Math.max(bitmap.width, bitmap.height));
-  const w = Math.round(bitmap.width * scale);
-  const h = Math.round(bitmap.height * scale);
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, w, h);
-  bitmap.close();
-  return new Promise((resolve) => canvas.toBlob((b) => resolve(b || file), 'image/jpeg', quality));
+  const bitmap =
+    typeof createImageBitmap === 'function' ? await createImageBitmap(file).catch(() => null) : null;
+  let source: CanvasImageSource;
+  let srcW: number;
+  let srcH: number;
+  let objectUrl = '';
+  if (bitmap) {
+    source = bitmap;
+    srcW = bitmap.width;
+    srcH = bitmap.height;
+  } else {
+    objectUrl = URL.createObjectURL(file);
+    const img = await loadImage(objectUrl).catch(() => null);
+    if (!img) {
+      URL.revokeObjectURL(objectUrl);
+      throw new Error('这张照片无法读取（可能是 HEIC 等格式），请换一张 JPG/PNG 照片再试');
+    }
+    source = img;
+    srcW = img.naturalWidth;
+    srcH = img.naturalHeight;
+  }
+  try {
+    const scale = Math.min(1, maxSize / Math.max(srcW, srcH));
+    const w = Math.max(1, Math.round(srcW * scale));
+    const h = Math.max(1, Math.round(srcH * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext('2d')!.drawImage(source, 0, 0, w, h);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/jpeg', quality),
+    );
+    if (!blob) throw new Error('照片压缩失败，请换一张照片再试');
+    return blob;
+  } finally {
+    bitmap?.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
 }
 
 export function loadImage(src: string): Promise<HTMLImageElement> {
